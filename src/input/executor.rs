@@ -9,7 +9,7 @@ use crate::input::protocol::{
     extract_str_list, now_ntp_ms, parse_point, read_i32_any, resolve_coord, ExecOutcome,
 };
 use crate::platform::win32;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -34,6 +34,8 @@ pub struct CommandExecutor {
     held_buttons: HashSet<String>,
     pub force_keyframe: Arc<AtomicBool>,
     pub cancel_flag: Arc<AtomicBool>,
+    #[cfg(test)]
+    dry_run: bool,
 }
 
 unsafe impl Send for CommandExecutor {}
@@ -66,6 +68,8 @@ impl CommandExecutor {
             held_buttons: HashSet::new(),
             force_keyframe,
             cancel_flag,
+            #[cfg(test)]
+            dry_run: false,
         }
     }
 
@@ -96,6 +100,8 @@ impl CommandExecutor {
                 summary: "interrupted".to_string(),
                 finish: false,
                 ui_note: None,
+                code: None,
+                output: None,
             };
         }
 
@@ -106,17 +112,12 @@ impl CommandExecutor {
             "move" => {
                 let (nx, ny) = self.resolve_xy(cmd, self.cur_x, self.cur_y);
                 self.do_move(nx, ny);
-                ExecOutcome {
-                    status: "succeeded",
-                    summary: format!("move({},{})", self.cur_x, self.cur_y),
-                    finish: false,
-                    ui_note: None,
-                }
+                ExecOutcome::ok(format!("move({},{})", self.cur_x, self.cur_y))
             }
             "click" | "double_click" | "right_click" | "middle_click" => {
                 if cmd.get("x").is_some() && cmd.get("y").is_some() {
                     let (nx, ny) = self.resolve_xy(cmd, self.cur_x, self.cur_y);
-                    self.do_move(nx, ny);
+                    self.do_move_instant(nx, ny);
                 }
                 let btn = match ctype {
                     "right_click" => "right",
@@ -140,59 +141,47 @@ impl CommandExecutor {
                 for &vk in mod_vks.iter().rev() {
                     self.send_vk(vk, true);
                 }
-                ExecOutcome {
-                    status: "succeeded",
-                    summary: format!("click({}x{}@{},{})", btn, count, self.cur_x, self.cur_y),
-                    finish: false,
-                    ui_note: None,
-                }
+                ExecOutcome::ok(format!(
+                    "click({}x{}@{},{})",
+                    btn, count, self.cur_x, self.cur_y
+                ))
             }
             "drag" => {
                 let btn = cmd.get("button").and_then(|v| v.as_str()).unwrap_or("left");
                 let path = self.resolve_drag_points(cmd);
-                if path.len() < 2 {
-                    return ExecOutcome {
-                        status: "failed",
-                        summary: "drag(missing points)".to_string(),
-                        finish: false,
-                        ui_note: None,
-                    };
+                if path.len() >= 2 {
+                    self.do_drag(&path, btn);
+                    let last = *path.last().unwrap();
+                    return ExecOutcome::ok(format!(
+                        "drag({:?}->({},{}))",
+                        path[0], last.0, last.1
+                    ));
                 }
-                self.do_drag(&path, btn);
-                let last = *path.last().unwrap();
-                ExecOutcome {
-                    status: "succeeded",
-                    summary: format!("drag({:?}->({},{}))", path[0], last.0, last.1),
-                    finish: false,
-                    ui_note: None,
+                // Official Skydive stateful drag: `drag` with no coordinates presses & holds the
+                // mouse button at the current pointer position; subsequent `move` commands drag
+                // smoothly and `release` lifts the button.
+                if !self.held_buttons.contains(btn) {
+                    self.send_mouse_btn(btn, true);
+                    self.held_buttons.insert(btn.to_string());
                 }
+                ExecOutcome::ok(format!("drag_hold({})", btn))
             }
             "scroll" => {
                 if cmd.get("x").is_some() && cmd.get("y").is_some() {
                     let (nx, ny) = self.resolve_xy(cmd, self.cur_x, self.cur_y);
-                    self.do_move(nx, ny);
+                    self.do_move_instant(nx, ny);
                 }
                 // Official Skydive convention: positive DY scrolls up; positive DX scrolls right.
                 let dx = read_i32_any(cmd, &["dx", "delta_x", "scroll_x"]).unwrap_or(0);
                 let dy = read_i32_any(cmd, &["dy", "delta_y", "scroll_y"]).unwrap_or(0);
                 self.do_scroll(dx, dy);
-                ExecOutcome {
-                    status: "succeeded",
-                    summary: format!("scroll(dx={},dy={})", dx, dy),
-                    finish: false,
-                    ui_note: None,
-                }
+                ExecOutcome::ok(format!("scroll(dx={},dy={})", dx, dy))
             }
             "text" | "type" => {
                 let txt = cmd.get("text").and_then(|v| v.as_str()).unwrap_or("");
                 self.do_text(txt);
                 let preview: String = txt.chars().take(24).collect();
-                ExecOutcome {
-                    status: "succeeded",
-                    summary: format!("text({:?})", preview),
-                    finish: false,
-                    ui_note: None,
-                }
+                ExecOutcome::ok(format!("text({:?})", preview))
             }
             "press" | "key" => {
                 if let Some(keys) = cmd.get("keys").and_then(|v| v.as_array()) {
@@ -201,12 +190,7 @@ impl CommandExecutor {
                         .filter_map(|k| k.as_str().map(|s| s.to_string()))
                         .collect();
                     self.do_hotkey(&list);
-                    return ExecOutcome {
-                        status: "succeeded",
-                        summary: format!("hotkey({:?})", list),
-                        finish: false,
-                        ui_note: None,
-                    };
+                    return ExecOutcome::ok(format!("hotkey({:?})", list));
                 }
                 let key = cmd
                     .get("key")
@@ -221,75 +205,113 @@ impl CommandExecutor {
                     combo.push(key.to_string());
                     self.do_hotkey(&combo);
                 }
-                ExecOutcome {
-                    status: "succeeded",
-                    summary: format!("press({})", key),
-                    finish: false,
-                    ui_note: None,
-                }
+                ExecOutcome::ok(format!("press({})", key))
             }
             "hotkey" | "keys" => {
                 let list = extract_str_list(cmd.get("keys"));
                 self.do_hotkey(&list);
-                ExecOutcome {
-                    status: "succeeded",
-                    summary: format!("hotkey({:?})", list),
-                    finish: false,
-                    ui_note: None,
-                }
+                ExecOutcome::ok(format!("hotkey({:?})", list))
             }
             "hold" => {
-                let ms = read_i32_any(cmd, &["ms", "duration_ms"])
-                    .unwrap_or(250)
-                    .clamp(20, 5000) as u64;
-                if let Some(key) = cmd.get("key").and_then(|v| v.as_str()) {
-                    if let Some(vk) = map_vk(key) {
-                        self.send_vk(vk, false);
-                        self.held_keys.insert(vk);
-                        self.cancellable_sleep(ms);
-                        self.send_vk(vk, true);
-                        self.held_keys.remove(&vk);
+                // Official Skydive semantics (verified in Skydive.exe):
+                // `hold` keeps the key or mouse button pressed until a subsequent `release`
+                // command clears holds. Only if an explicit `ms`/`duration_ms` is present do we
+                // auto-release after sleeping.
+                let explicit_ms = read_i32_any(cmd, &["ms", "duration_ms"]);
+
+                if let Some(keys) = cmd.get("keys").and_then(|v| v.as_array()) {
+                    let names: Vec<String> = keys
+                        .iter()
+                        .filter_map(|k| k.as_str().map(|s| s.to_string()))
+                        .collect();
+                    let vks: Vec<u16> = names.iter().filter_map(|k| map_vk(k)).collect();
+                    for &vk in &vks {
+                        if self.held_keys.insert(vk) {
+                            self.send_vk(vk, false);
+                        }
                     }
-                    return ExecOutcome {
-                        status: "succeeded",
-                        summary: format!("hold({} {}ms)", key, ms),
-                        finish: false,
-                        ui_note: None,
+                    if let Some(ms_raw) = explicit_ms {
+                        let ms = ms_raw.clamp(20, 5000) as u64;
+                        self.cancellable_sleep(ms);
+                        for &vk in vks.iter().rev() {
+                            if self.held_keys.remove(&vk) {
+                                self.send_vk(vk, true);
+                            }
+                        }
+                        return ExecOutcome::ok(format!("hold({:?} {}ms)", names, ms));
+                    }
+                    return ExecOutcome::ok(format!("hold({:?})", names));
+                }
+
+                if let Some(key) = cmd
+                    .get("key")
+                    .or_else(|| cmd.get("character"))
+                    .and_then(|v| v.as_str())
+                {
+                    let Some(vk) = map_vk(key) else {
+                        return ExecOutcome::failed(
+                            format!("hold(unknown key {:?})", key),
+                            "execution_failed",
+                        );
                     };
+                    if self.held_keys.insert(vk) {
+                        self.send_vk(vk, false);
+                    }
+                    if let Some(ms_raw) = explicit_ms {
+                        let ms = ms_raw.clamp(20, 5000) as u64;
+                        self.cancellable_sleep(ms);
+                        if self.held_keys.remove(&vk) {
+                            self.send_vk(vk, true);
+                        }
+                        return ExecOutcome::ok(format!("hold({} {}ms)", key, ms));
+                    }
+                    return ExecOutcome::ok(format!("hold({})", key));
+                }
+
+                if cmd.get("x").is_some() && cmd.get("y").is_some() {
+                    let (nx, ny) = self.resolve_xy(cmd, self.cur_x, self.cur_y);
+                    self.do_move_instant(nx, ny);
                 }
                 let btn = cmd.get("button").and_then(|v| v.as_str()).unwrap_or("left");
-                self.send_mouse_btn(btn, true);
-                self.held_buttons.insert(btn.to_string());
-                self.cancellable_sleep(ms);
-                self.send_mouse_btn(btn, false);
-                self.held_buttons.remove(btn);
-                ExecOutcome {
-                    status: "succeeded",
-                    summary: format!("hold(btn={} {}ms)", btn, ms),
-                    finish: false,
-                    ui_note: None,
+                if self.held_buttons.insert(btn.to_string()) {
+                    self.send_mouse_btn(btn, true);
                 }
+                if let Some(ms_raw) = explicit_ms {
+                    let ms = ms_raw.clamp(20, 5000) as u64;
+                    self.cancellable_sleep(ms);
+                    if self.held_buttons.remove(btn) {
+                        self.send_mouse_btn(btn, false);
+                    }
+                    return ExecOutcome::ok(format!("hold(btn={} {}ms)", btn, ms));
+                }
+                ExecOutcome::ok(format!("hold(btn={})", btn))
             }
             "release" => {
-                self.release_all();
-                ExecOutcome {
-                    status: "succeeded",
-                    summary: "release_all()".to_string(),
-                    finish: false,
-                    ui_note: None,
+                if let Some(key) = cmd
+                    .get("key")
+                    .or_else(|| cmd.get("character"))
+                    .and_then(|v| v.as_str())
+                {
+                    if let Some(vk) = map_vk(key) {
+                        self.held_keys.remove(&vk);
+                        self.send_vk(vk, true);
+                    }
+                    return ExecOutcome::ok(format!("release({})", key));
                 }
+                if let Some(btn) = cmd.get("button").and_then(|v| v.as_str()) {
+                    self.held_buttons.remove(btn);
+                    self.send_mouse_btn(btn, false);
+                    return ExecOutcome::ok(format!("release(btn={})", btn));
+                }
+                self.release_all();
+                ExecOutcome::ok("release_all()".to_string())
             }
             "sleep" => {
                 let ms = read_i32_any(cmd, &["ms", "duration_ms"])
                     .unwrap_or(300)
                     .clamp(20, 4000) as u64;
                 self.cancellable_sleep(ms);
-                ExecOutcome {
-                    status: "succeeded",
-                    summary: format!("sleep({}ms)", ms),
-                    finish: false,
-                    ui_note: None,
-                }
+                ExecOutcome::ok(format!("sleep({}ms)", ms))
             }
             "wait" => {
                 let ms = if let Some(ts) = cmd.get("timestamp").and_then(|v| v.as_i64()) {
@@ -300,42 +322,38 @@ impl CommandExecutor {
                         .clamp(20, 4000) as u64
                 };
                 self.cancellable_sleep(ms);
-                ExecOutcome {
-                    status: "succeeded",
-                    summary: format!("wait({}ms)", ms),
-                    finish: false,
-                    ui_note: None,
-                }
+                ExecOutcome::ok(format!("wait({}ms)", ms))
             }
             "inspect" => {
                 self.force_keyframe.store(true, Ordering::SeqCst);
-                ExecOutcome {
-                    status: "succeeded",
-                    summary: "inspect(keyframe)".to_string(),
-                    finish: false,
-                    ui_note: None,
-                }
+                ExecOutcome::ok("inspect(keyframe)".to_string())
             }
             "confirm" => {
+                // Official Skydive ClickPacing review command (verified in Skydive.exe):
+                // pauses for the optional review interval and MUST return
+                // `"output": {"review": "elapsed"}` (or `"continued"`) in command.results.
+                if let Some(ms_raw) = read_i32_any(cmd, &["ms", "duration_ms"]) {
+                    let ms = ms_raw.clamp(0, 4000) as u64;
+                    if ms > 0 {
+                        self.cancellable_sleep(ms);
+                    }
+                }
                 let msg = cmd
                     .get("title")
                     .or_else(|| cmd.get("message"))
                     .or_else(|| cmd.get("text"))
                     .and_then(|v| v.as_str())
-                    .unwrap_or("Action confirmed");
+                    .unwrap_or("Review elapsed");
                 ExecOutcome {
                     status: "succeeded",
                     summary: format!("confirm({:?})", msg),
                     finish: false,
                     ui_note: Some(msg.to_string()),
+                    code: None,
+                    output: Some(json!({ "review": "elapsed" })),
                 }
             }
-            "confirm.cancel" => ExecOutcome {
-                status: "succeeded",
-                summary: "confirm.cancel".to_string(),
-                finish: false,
-                ui_note: None,
-            },
+            "confirm.cancel" => ExecOutcome::ok("confirm.cancel".to_string()),
             "stop" | "hangup" | "task.finish" | "done" => {
                 self.release_all();
                 ExecOutcome {
@@ -343,10 +361,20 @@ impl CommandExecutor {
                     summary: format!("finish({})", ctype),
                     finish: true,
                     ui_note: Some("Done".to_string()),
+                    code: None,
+                    output: None,
                 }
             }
+            "canvas.list" => ExecOutcome {
+                status: "succeeded",
+                summary: "canvas.list()".to_string(),
+                finish: false,
+                ui_note: None,
+                code: None,
+                output: Some(json!({ "canvases": [] })),
+            },
             "ink" | "label" | "box" | "rect" | "line" | "platter" | "circle" | "arc"
-            | "polyline" | "fill" | "canvas" | "canvas.list" | "annotations.clear" => {
+            | "polyline" | "fill" | "canvas" | "annotations.clear" => {
                 let note = cmd
                     .get("text")
                     .or_else(|| cmd.get("title"))
@@ -363,6 +391,8 @@ impl CommandExecutor {
                     },
                     finish: false,
                     ui_note: note,
+                    code: None,
+                    output: None,
                 }
             }
             _ => ExecOutcome {
@@ -370,6 +400,8 @@ impl CommandExecutor {
                 summary: format!("unsupported({})", raw_type),
                 finish: false,
                 ui_note: None,
+                code: None,
+                output: None,
             },
         }
     }
@@ -427,8 +459,36 @@ impl CommandExecutor {
     fn do_move(&mut self, fx: i32, fy: i32) {
         let nx = fx.clamp(0, self.frame_w - 1);
         let ny = fy.clamp(0, self.frame_h - 1);
+        if !self.held_buttons.is_empty() && (nx != self.cur_x || ny != self.cur_y) {
+            // Smoothly interpolate pointer moves while a mouse button is held (official Skydive drag).
+            let (x0, y0) = (self.cur_x, self.cur_y);
+            let steps = 10;
+            for s in 1..=steps {
+                if self.cancel_flag.load(Ordering::Relaxed) {
+                    break;
+                }
+                let t = s as f64 / steps as f64;
+                let ix = (x0 as f64 + (nx - x0) as f64 * t).round() as i32;
+                let iy = (y0 as f64 + (ny - y0) as f64 * t).round() as i32;
+                self.do_move_instant(ix, iy);
+                #[cfg(not(test))]
+                std::thread::sleep(Duration::from_millis(8));
+            }
+            return;
+        }
+        self.do_move_instant(nx, ny);
+    }
+
+    fn do_move_instant(&mut self, fx: i32, fy: i32) {
+        let nx = fx.clamp(0, self.frame_w - 1);
+        let ny = fy.clamp(0, self.frame_h - 1);
         self.cur_x = nx;
         self.cur_y = ny;
+
+        #[cfg(test)]
+        if self.dry_run {
+            return;
+        }
 
         if let Some(hwnd) = self.target_hwnd {
             let (ch, lx, ly) = hit_child(hwnd, nx, ny);
@@ -455,7 +515,7 @@ impl CommandExecutor {
 
     fn do_drag(&mut self, pts: &[(i32, i32)], button: &str) {
         let (sx, sy) = pts[0];
-        self.do_move(sx, sy);
+        self.do_move_instant(sx, sy);
         std::thread::sleep(Duration::from_millis(30));
         self.send_mouse_btn(button, true);
         self.held_buttons.insert(button.to_string());
@@ -470,7 +530,7 @@ impl CommandExecutor {
                 let t = s as f64 / steps as f64;
                 let ix = (x0 as f64 + (x1 - x0) as f64 * t).round() as i32;
                 let iy = (y0 as f64 + (y1 - y0) as f64 * t).round() as i32;
-                self.do_move(ix, iy);
+                self.do_move_instant(ix, iy);
                 std::thread::sleep(Duration::from_millis(12));
             }
         }
@@ -530,6 +590,11 @@ impl CommandExecutor {
     }
 
     fn send_mouse_btn(&mut self, button: &str, down: bool) {
+        #[cfg(test)]
+        if self.dry_run {
+            let _ = (button, down);
+            return;
+        }
         if let Some(hwnd) = self.target_hwnd {
             let (ch, lx, ly) = hit_child(hwnd, self.cur_x, self.cur_y);
             if down {
@@ -652,6 +717,11 @@ impl CommandExecutor {
     }
 
     fn send_vk(&self, vk: u16, key_up: bool) {
+        #[cfg(test)]
+        if self.dry_run {
+            let _ = (vk, key_up);
+            return;
+        }
         if let Some(dst) = self.focused_hwnd.or(self.target_hwnd) {
             let msg = if key_up {
                 win32::WM_KEYUP
@@ -692,9 +762,8 @@ impl Drop for CommandExecutor {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_coord_scaling() {
-        let ex = CommandExecutor::new(
+    fn new_dry_executor() -> CommandExecutor {
+        let mut ex = CommandExecutor::new(
             1280,
             720,
             0,
@@ -705,8 +774,60 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
         );
+        ex.dry_run = true;
+        ex
+    }
+
+    #[test]
+    fn test_coord_scaling() {
+        let ex = new_dry_executor();
         assert_eq!(ex.frame_to_screen(640, 360), (960, 540));
         assert_eq!(ex.frame_to_screen(0, 0), (0, 0));
         assert_eq!(ex.frame_to_screen(1280, 720), (1919, 1079));
+    }
+
+    #[test]
+    fn test_hold_persists_until_release() {
+        let mut ex = new_dry_executor();
+        let out_hold = ex.execute(&json!({ "type": "hold", "key": "ctrl" }));
+        assert_eq!(out_hold.status, "succeeded");
+        assert!(ex.held_keys.contains(&0x11)); // VK_CONTROL remains held!
+
+        let out_press = ex.execute(&json!({ "type": "press", "key": "c" }));
+        assert_eq!(out_press.status, "succeeded");
+        assert!(ex.held_keys.contains(&0x11)); // Still held after press
+
+        let out_rel = ex.execute(&json!({ "type": "release" }));
+        assert_eq!(out_rel.status, "succeeded");
+        assert!(ex.held_keys.is_empty());
+    }
+
+    #[test]
+    fn test_stateful_drag_move_release() {
+        let mut ex = new_dry_executor();
+        let out_drag = ex.execute(&json!({ "type": "drag", "button": "left" }));
+        assert_eq!(out_drag.status, "succeeded");
+        assert!(ex.held_buttons.contains("left"));
+
+        let out_move = ex.execute(&json!({ "type": "move", "x": 590, "y": 634 }));
+        assert_eq!(out_move.status, "succeeded");
+        assert_eq!((ex.cur_x, ex.cur_y), (590, 634));
+        assert!(ex.held_buttons.contains("left"));
+
+        let out_rel = ex.execute(&json!({ "type": "release" }));
+        assert_eq!(out_rel.status, "succeeded");
+        assert!(ex.held_buttons.is_empty());
+    }
+
+    #[test]
+    fn test_confirm_and_canvas_list_outputs() {
+        let mut ex = new_dry_executor();
+        let out_confirm = ex.execute(&json!({ "type": "confirm", "x": 400, "y": 300 }));
+        assert_eq!(out_confirm.status, "succeeded");
+        assert_eq!(out_confirm.output, Some(json!({ "review": "elapsed" })));
+
+        let out_canvas = ex.execute(&json!({ "type": "canvas.list" }));
+        assert_eq!(out_canvas.status, "succeeded");
+        assert_eq!(out_canvas.output, Some(json!({ "canvases": [] })));
     }
 }

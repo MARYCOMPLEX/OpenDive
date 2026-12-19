@@ -28,6 +28,41 @@ pub struct ExecOutcome {
     pub summary: String,
     pub finish: bool,
     pub ui_note: Option<String>,
+    pub code: Option<&'static str>,
+    pub output: Option<Value>,
+}
+
+impl ExecOutcome {
+    pub fn ok(summary: String) -> Self {
+        Self {
+            status: "succeeded",
+            summary,
+            finish: false,
+            ui_note: None,
+            code: None,
+            output: None,
+        }
+    }
+
+    pub fn failed(summary: String, code: &'static str) -> Self {
+        Self {
+            status: "failed",
+            summary,
+            finish: false,
+            ui_note: None,
+            code: Some(code),
+            output: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct CommandResult {
+    pub command_id: String,
+    pub status: &'static str,
+    pub timestamp: Option<i64>,
+    pub code: Option<&'static str>,
+    pub output: Option<Value>,
 }
 
 /// Reassembles streamed `computer.commands` updates (`begin` -> `delta` -> `ready` | `cancelled`).
@@ -102,15 +137,28 @@ impl CommandAccumulator {
     }
 }
 
-pub fn build_command_results_json(results: &[(String, &'static str, i64)]) -> String {
+pub fn build_command_results_json(results: &[CommandResult]) -> String {
     let items: Vec<Value> = results
         .iter()
-        .map(|(cid, status, ts)| {
-            json!({
-                "command_id": cid,
-                "status": status,
-                "timestamp": ts,
-            })
+        .map(|r| {
+            let mut obj = serde_json::Map::new();
+            obj.insert("command_id".to_string(), json!(r.command_id));
+            obj.insert("status".to_string(), json!(r.status));
+            // Verified against Skydive.exe (SkydiveAppSession.swift):
+            // `timestamp` is emitted on succeeded results; `code` on failed; `output` when present
+            // (e.g. confirm -> {"review": "elapsed"}, canvas.list -> {"canvases": []}).
+            if r.status == "succeeded" {
+                if let Some(ts) = r.timestamp {
+                    obj.insert("timestamp".to_string(), json!(ts));
+                }
+            }
+            if let Some(code) = r.code {
+                obj.insert("code".to_string(), json!(code));
+            }
+            if let Some(ref output) = r.output {
+                obj.insert("output".to_string(), output.clone());
+            }
+            Value::Object(obj)
         })
         .collect();
     json!({
@@ -211,11 +259,50 @@ mod tests {
 
     #[test]
     fn test_results_json_shape() {
-        let s = build_command_results_json(&[("cmd_1".to_string(), "succeeded", 4006638604968)]);
+        let s = build_command_results_json(&[
+            CommandResult {
+                command_id: "cmd_1".to_string(),
+                status: "succeeded",
+                timestamp: Some(4006638604968),
+                code: None,
+                output: None,
+            },
+            CommandResult {
+                command_id: "cmd_confirm".to_string(),
+                status: "succeeded",
+                timestamp: Some(4006638605100),
+                code: None,
+                output: Some(json!({ "review": "elapsed" })),
+            },
+            CommandResult {
+                command_id: "cmd_fail".to_string(),
+                status: "failed",
+                timestamp: Some(4006638605200), // must be omitted when status != succeeded
+                code: Some("execution_failed"),
+                output: None,
+            },
+            CommandResult {
+                command_id: "cmd_skip".to_string(),
+                status: "skipped",
+                timestamp: None,
+                code: None,
+                output: None,
+            },
+        ]);
         let v: Value = serde_json::from_str(&s).unwrap();
         assert_eq!(v["type"], "computer.command.results");
         assert_eq!(v["results"][0]["command_id"], "cmd_1");
         assert_eq!(v["results"][0]["status"], "succeeded");
         assert_eq!(v["results"][0]["timestamp"], 4006638604968i64);
+        assert!(v["results"][0].get("output").is_none());
+
+        assert_eq!(v["results"][1]["output"]["review"], "elapsed");
+
+        assert_eq!(v["results"][2]["status"], "failed");
+        assert_eq!(v["results"][2]["code"], "execution_failed");
+        assert!(v["results"][2].get("timestamp").is_none());
+
+        assert_eq!(v["results"][3]["status"], "skipped");
+        assert!(v["results"][3].get("timestamp").is_none());
     }
 }

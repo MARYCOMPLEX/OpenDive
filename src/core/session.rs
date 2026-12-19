@@ -5,7 +5,8 @@
 use crate::core::accounts::{refresh_oauth_token, SharedAppState, StoredAccount};
 use crate::core::{auth, logx};
 use crate::input::{
-    build_command_results_json, now_ntp_ms, CommandAccumulator, CommandExecutor, ReadyCommand,
+    build_command_results_json, now_ntp_ms, CommandAccumulator, CommandExecutor, CommandResult,
+    ReadyCommand,
 };
 use crate::media::audio::MicStreamer;
 use crate::media::capture::{self, CapturePipeline};
@@ -562,12 +563,35 @@ pub async fn run_session(
         );
         while let Ok(batch) = cmd_rx.recv() {
             let mut results = Vec::with_capacity(batch.len());
+            let mut batch_aborted = false;
             for rc in batch {
+                if batch_aborted {
+                    logx::info(
+                        "CMD",
+                        &format!(
+                            "batch={} id={} -> skipped (earlier failure/interrupt)",
+                            rc.batch_seq,
+                            &rc.command_id[..rc.command_id.len().min(14)],
+                        ),
+                    );
+                    results.push(CommandResult {
+                        command_id: rc.command_id,
+                        status: "skipped",
+                        timestamp: None,
+                        code: None,
+                        output: None,
+                    });
+                    continue;
+                }
                 let outcome = executor.execute(&rc.command);
                 cax_w.store(executor.cur_x, Ordering::Relaxed);
                 cay_w.store(executor.cur_y, Ordering::Relaxed);
                 exec_count_w.fetch_add(1, Ordering::Relaxed);
-                let ts = now_ntp_ms();
+                let ts = if outcome.status == "succeeded" {
+                    Some(now_ntp_ms())
+                } else {
+                    None
+                };
                 logx::info(
                     "CMD",
                     &format!(
@@ -588,7 +612,21 @@ pub async fn run_session(
                     shared_w.update_live_metrics(None, Some(outcome.summary.clone()));
                     let _ = ui_tx_w.send(UiEvent::ActionUpdate(outcome.summary.clone()));
                 }
-                results.push((rc.command_id, outcome.status, ts));
+                let failed_or_interrupted =
+                    outcome.status == "failed" || outcome.status == "interrupted";
+                results.push(CommandResult {
+                    command_id: rc.command_id,
+                    status: outcome.status,
+                    timestamp: ts,
+                    code: outcome.code,
+                    output: outcome.output,
+                });
+                if failed_or_interrupted {
+                    // Official Skydive contract: clear all held keys/buttons & skip remaining lines.
+                    executor.release_all();
+                    batch_aborted = true;
+                    continue;
+                }
                 if outcome.finish {
                     exec_fin_w.store(true, Ordering::SeqCst);
                 }
