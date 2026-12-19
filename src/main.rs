@@ -40,6 +40,8 @@ struct CliArgs {
     save_frame: Option<String>,
     timeout_secs: Option<u64>,
     no_mic: bool,
+    debug_mode: bool,
+    debug_dir: Option<String>,
     log_path: Option<String>,
     smoke_ui_ms: Option<u64>,
     ui_screenshot: Option<String>,
@@ -58,6 +60,14 @@ fn parse_args() -> CliArgs {
             "--panel" => a.panel = true,
             "--panel-only" => a.panel_only = true,
             "--no-mic" => a.no_mic = true,
+            "--debug" => a.debug_mode = true,
+            "--debug-dir" => {
+                if let Some(v) = args.get(i + 1) {
+                    a.debug_mode = true;
+                    a.debug_dir = Some(v.clone());
+                    i += 1;
+                }
+            }
             "--panel-port" => {
                 if let Some(v) = args.get(i + 1) {
                     a.panel_port = v.parse::<u16>().ok();
@@ -164,6 +174,8 @@ fn print_help() {
            --save-frame <PATH.png>    Save final captured frame PNG\n\
            --timeout <SECS>           Max session duration in headless / panel-only mode\n\
            --no-mic                   Disable microphone audio streaming\n\
+           --debug                    Enable full-lifecycle debug recording (H.264 + WAV + JSONL)\n\
+           --debug-dir <DIR>          Custom output directory for debug recordings (implies --debug)\n\
            --log <PATH>               Custom log file path\n\
            --smoke-ui <MS>            Open floating pill UI and auto-close after MS\n\
            --ui-screenshot <PATH.png> Save rendered UI pill screenshot\n\
@@ -205,6 +217,8 @@ fn main() {
             preview_error: args.preview_error,
             open_panel_on_start: args.panel,
             panel_port: args.panel_port,
+            debug_mode: args.debug_mode,
+            debug_dir: args.debug_dir,
         },
         shared,
     );
@@ -264,6 +278,8 @@ fn run_headless(args: CliArgs, shared: Arc<SharedAppState>) -> i32 {
         timeout_secs: args.timeout_secs.or(Some(60)),
         enable_mic: !args.no_mic && settings.enable_mic,
         proxy_override: settings.proxy_override,
+        debug_mode: args.debug_mode || settings.debug_mode,
+        debug_dir: args.debug_dir.or(settings.debug_dir),
     };
 
     let rt = match tokio::runtime::Builder::new_multi_thread()
@@ -333,6 +349,7 @@ fn run_headless(args: CliArgs, shared: Arc<SharedAppState>) -> i32 {
         "commands_executed": summary.commands_executed,
         "finished": summary.finished,
         "error": summary.error,
+        "debug_record_dir": summary.debug_record_dir,
     });
     println!(
         "{}",

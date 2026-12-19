@@ -567,6 +567,11 @@
         </div>
         <label class="check-row"><input id="set-autorefresh" type="checkbox" checked> Token 过期或 401 时自动通过 refresh_token 续期</label>
         <label class="check-row"><input id="set-mic" type="checkbox" checked> 新会话默认开启 48 kHz 麦克风语音流</label>
+        <label class="check-row"><input id="set-debug" type="checkbox"> 开启 Debug 全生命周期录制（保存推流 H.264 视频、48 kHz WAV 音频与完整 JSONL 交互）</label>
+        <div class="field" style="margin-block-start:8px">
+          <label for="set-debug-dir">Debug 录制目录（留空默认存至数据目录下的 <code>recordings\</code>）</label>
+          <input id="set-debug-dir" type="text" placeholder="例如 D:\opendive_recordings 或留空自动">
+        </div>
         <div class="row">
           <button type="button" id="btn-save-settings" class="primary">保存配置</button>
         </div>
@@ -769,6 +774,8 @@
       $('set-proxy').value = s.proxy_override || '';
       $('set-autorefresh').checked = !!s.auto_refresh;
       $('set-mic').checked = !!s.enable_mic;
+      $('set-debug').checked = !!s.debug_mode;
+      $('set-debug-dir').value = s.debug_dir || '';
       $('kpi-strategy').textContent = s.strategy || 'failover';
     }
 
@@ -878,6 +885,8 @@
         proxy_override: $('set-proxy').value.trim() || null,
         auto_refresh: $('set-autorefresh').checked,
         enable_mic: $('set-mic').checked,
+        debug_mode: $('set-debug').checked,
+        debug_dir: $('set-debug-dir').value.trim() || null,
         panel_port: 17891,
       };
       try {

@@ -217,11 +217,33 @@ cargo build --release
 --save-frame <PATH.png>    保存结束时的最后一帧截图
 --timeout <SECS>           无头模式或 panel-only 模式最大运行时长（秒）
 --no-mic                   禁用麦克风采集
+--debug                    开启 Debug 全生命周期录制（保存 H.264 推流视频、48 kHz WAV 音频与完整 JSONL 交互）
+--debug-dir <DIR>          自定义 Debug 录制保存目录（自动开启 --debug）
 --log <PATH>               自定义日志文件路径
 -h, --help                 显示命令行帮助信息
 ```
 
-### 3. 端到端闭环测试工作台
+### 3. Debug 全生命周期录制模式（Debug Recording Mode）
+
+支持通过命令行参数 `--debug` / `--debug-dir <DIR>`，或在内置 Web 管理面板「会话与网络参数」中勾选 **开启 Debug 全生命周期录制** 启用。录制完全在独立后台线程异步落盘，零阻塞实时推流与键鼠执行，单次会话自动生成独立目录 `session_<YYYYMMDD_HHMMSS>_<id>/`：
+
+| 文件 | 说明 |
+| --- | --- |
+| `manifest.json` | 会话元数据（模型、FPS、视频帧与物理屏几何尺寸、起止时间戳、媒体统计与结束摘要，**绝不包含 Token 凭证**） |
+| `events.jsonl` | 按单调毫秒 `t_ms`、NTP 时间戳与 `video_frame_idx` 对齐的完整事件流（信令摘要、全量原始 `rtc.recv`/`rtc.send` JSON、每条 `cmd.exec` 前后光标与结果、`audio.sync`、定期 RTT 统计） |
+| `video.h264` | 实际推送至 WebRTC 的原始 Annex-B H.264 码流（零重复编码，体积小且与远端所见完全一致） |
+| `video_frames.jsonl` | 逐帧精确时间戳与字节偏移索引（`frame_idx`、`t_ms`、`ntp_ms`、`byte_offset`、`is_idr`、`pli_replay`） |
+| `audio.wav` | 与会话时间轴严格对齐的标准 48 kHz 单声道 16-bit PCM WAV 录音（静音时段自动填零，可直接播放或供音频模型加载） |
+
+```powershell
+# 命令行开启 Debug 录制
+.\target\release\skydive-rs.exe --debug --debug-dir D:\opendive_recordings
+
+# 使用 FFmpeg 将录制结果无损封装为可直接播放的 MP4（含音轨）
+ffmpeg -r 8 -i video.h264 -i audio.wav -c:v copy -c:a aac -shortest session.mp4
+```
+
+### 4. 端到端闭环测试工作台
 
 仓库自带原生 Win32 交互式验证工作台 [scripts/e2e_workbench.py](scripts/e2e_workbench.py)，可自动验证「点击生成随机码 → 识别屏幕动态文本 → 逐字符键入 → 点击提交校验」完整闭环：
 

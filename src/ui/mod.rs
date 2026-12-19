@@ -75,6 +75,8 @@ pub struct UiOptions {
     pub preview_error: Option<String>,
     pub open_panel_on_start: bool,
     pub panel_port: Option<u16>,
+    pub debug_mode: bool,
+    pub debug_dir: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -267,6 +269,8 @@ impl AppState {
             timeout_secs: None,
             enable_mic: !self.opts.force_no_mic && settings.enable_mic,
             proxy_override: settings.proxy_override,
+            debug_mode: self.opts.debug_mode || settings.debug_mode,
+            debug_dir: self.opts.debug_dir.clone().or(settings.debug_dir),
         };
 
         self.session = Some(SessionHandle {

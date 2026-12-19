@@ -35,6 +35,8 @@ pub struct AppSettings {
     pub proxy_override: Option<String>,
     pub auto_refresh: bool,
     pub panel_port: u16,
+    pub debug_mode: bool,
+    pub debug_dir: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -49,6 +51,8 @@ impl Default for AppSettings {
             proxy_override: None,
             auto_refresh: true,
             panel_port: 17891,
+            debug_mode: false,
+            debug_dir: None,
         }
     }
 }
@@ -356,6 +360,10 @@ impl AccountStore {
         }
         next.proxy_override = next
             .proxy_override
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        next.debug_dir = next
+            .debug_dir
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
         if next.panel_port == 0 {

@@ -1,6 +1,7 @@
 //! High-performance live screen/window capture + persistent ffmpeg Annex-B H.264 pipeline.
 
 use crate::core::logx;
+use crate::core::recorder::SessionRecorder;
 use crate::net::rtc::RtcPeer;
 use crate::platform::win32;
 use std::io::{Read, Write};
@@ -342,6 +343,7 @@ impl CapturePipeline {
         target_hwnd: Option<win32::HWND>,
         cursor_xy: Option<(Arc<AtomicI32>, Arc<AtomicI32>)>,
         force_keyframe: Arc<AtomicBool>,
+        recorder: Option<Arc<SessionRecorder>>,
     ) -> Result<Self, String> {
         let ffmpeg = find_ffmpeg()?;
         logx::info(
@@ -525,6 +527,9 @@ impl CapturePipeline {
                             if !is_idr {
                                 if let Some((ref lhdr, ref lbody)) = last_idr {
                                     rtc.push_video(lhdr, lbody, width, height, true);
+                                    if let Some(ref rec) = recorder {
+                                        rec.record_video_au(lhdr, lbody, width, height, true, true);
+                                    }
                                     kp.fetch_add(1, Ordering::Relaxed);
                                     fp.fetch_add(1, Ordering::Relaxed);
                                     continue;
@@ -532,6 +537,9 @@ impl CapturePipeline {
                             }
                         }
                         rtc.push_video(&hdr, &body, width, height, is_idr);
+                        if let Some(ref rec) = recorder {
+                            rec.record_video_au(&hdr, &body, width, height, is_idr, false);
+                        }
                         fp.fetch_add(1, Ordering::Relaxed);
                         if is_idr {
                             kp.fetch_add(1, Ordering::Relaxed);
