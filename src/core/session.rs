@@ -1,6 +1,8 @@
-//! Async session orchestrator tying together Codex Auth -> SkydiveRTC -> rustls Signaling
-//! -> Live Video/Audio Streaming -> Serial computer.commands Executor -> Closed-loop NTP feedback.
+//! Async session orchestrator tying together Multi-Account CPA/Codex Pool (with auto-refresh & failover)
+//! -> SkydiveRTC -> rustls Signaling -> Live Video/Audio Streaming -> Serial computer.commands Executor
+//! -> Closed-loop NTP feedback.
 
+use crate::core::accounts::{refresh_oauth_token, SharedAppState, StoredAccount};
 use crate::core::{auth, logx};
 use crate::input::{
     build_command_results_json, now_ntp_ms, CommandAccumulator, CommandExecutor, ReadyCommand,
@@ -8,7 +10,7 @@ use crate::input::{
 use crate::media::audio::MicStreamer;
 use crate::media::capture::{self, CapturePipeline};
 use crate::net::rtc::{RtcEvent, RtcPeer, RtcStats};
-use crate::net::signaling;
+use crate::net::signaling::{self, SignalingError};
 use crate::platform::win32;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -48,6 +50,7 @@ pub struct SessionConfig {
     pub save_frame: Option<String>,
     pub timeout_secs: Option<u64>,
     pub enable_mic: bool,
+    pub proxy_override: Option<String>,
 }
 
 impl Default for SessionConfig {
@@ -64,6 +67,7 @@ impl Default for SessionConfig {
             save_frame: None,
             timeout_secs: None,
             enable_mic: true,
+            proxy_override: None,
         }
     }
 }
@@ -98,6 +102,7 @@ impl SessionHandle {
 
 pub async fn run_session(
     cfg: SessionConfig,
+    shared_state: Arc<SharedAppState>,
     stop_flag: Arc<AtomicBool>,
     mic_enabled: Arc<AtomicBool>,
     mic_level: Arc<std::sync::atomic::AtomicU32>,
@@ -111,27 +116,43 @@ pub async fn run_session(
         let _ = ui_tx.send(ev);
     };
 
-    emit(UiEvent::Connecting("Loading Codex account…".to_string()));
-    let codex_auth = match auth::load_codex_auth() {
-        Ok(a) => {
-            if a.is_expiring_soon(30) {
-                logx::warn("AUTH", "Codex token appears expired or expiring soon");
+    emit(UiEvent::Connecting("Loading account pool…".to_string()));
+    shared_state.set_live_status("Connecting", None, None);
+
+    // Pull candidate accounts from the managed pool, or fall back to ~/.codex/auth.json
+    let (candidates, auto_refresh, proxy_override): (Vec<StoredAccount>, bool, Option<String>) = {
+        let mut store = shared_state.store.lock().unwrap();
+        let settings = store.settings();
+        let list = store.select_candidates();
+        let px = cfg.proxy_override.clone().or(settings.proxy_override);
+        (list, settings.auto_refresh, px)
+    };
+
+    let fallback_auth = if candidates.is_empty() {
+        match auth::load_codex_auth() {
+            Ok(a) => {
+                if a.is_expiring_soon(30) {
+                    logx::warn("AUTH", "Codex token appears expired or expiring soon");
+                }
+                logx::info(
+                    "AUTH",
+                    &format!(
+                        "Loaded ~/.codex/auth.json fallback (plan={:?})",
+                        a.plan_type.as_deref().unwrap_or("unknown")
+                    ),
+                );
+                Some(a)
             }
-            logx::info(
-                "AUTH",
-                &format!(
-                    "Loaded Codex auth (plan={:?})",
-                    a.plan_type.as_deref().unwrap_or("unknown")
-                ),
-            );
-            a
+            Err(e) => {
+                logx::error("AUTH", &e);
+                emit(UiEvent::Error(e.clone()));
+                shared_state.set_live_status("Error", None, None);
+                summary.error = Some(e);
+                return summary;
+            }
         }
-        Err(e) => {
-            logx::error("AUTH", &e);
-            emit(UiEvent::Error(e.clone()));
-            summary.error = Some(e);
-            return summary;
-        }
+    } else {
+        None
     };
 
     // Optional target window lookup (for automated isolated-desktop tests)
@@ -141,6 +162,7 @@ pub async fn run_session(
         if hwnd.is_null() {
             let msg = format!("Target window not found: {}", title);
             emit(UiEvent::Error(msg.clone()));
+            shared_state.set_live_status("Error", None, None);
             summary.error = Some(msg);
             return summary;
         }
@@ -166,6 +188,7 @@ pub async fn run_session(
         Err(e) => {
             logx::error("RTC", &e);
             emit(UiEvent::Error(e.clone()));
+            shared_state.set_live_status("Error", None, None);
             summary.error = Some(e);
             return summary;
         }
@@ -186,6 +209,7 @@ pub async fn run_session(
         Err(e) => {
             logx::error("RTC", &e);
             emit(UiEvent::Error(e.clone()));
+            shared_state.set_live_status("Error", None, None);
             summary.error = Some(e);
             return summary;
         }
@@ -198,31 +222,199 @@ pub async fn run_session(
 
     if stop_flag.load(Ordering::Relaxed) {
         emit(UiEvent::Finished("Cancelled".to_string()));
+        shared_state.set_live_status("Idle", None, None);
         return summary;
     }
 
-    emit(UiEvent::Connecting("Connecting to Skydive…".to_string()));
-    let answer = match signaling::exchange_offer(
-        &codex_auth,
-        &cfg.prompt,
-        &offer_sdp,
-        &cfg.model,
-        &cfg.reasoning,
-    )
-    .await
-    {
-        Ok(ans) => ans,
-        Err(e) => {
-            logx::error("HTTP", &e);
-            emit(UiEvent::Error(e.clone()));
-            summary.error = Some(e);
-            return summary;
+    // Signaling with automatic OAuth refresh & multi-account failover
+    let (answer, active_acct_label) = if let Some(fb) = fallback_auth {
+        emit(UiEvent::Connecting("Connecting to Skydive…".to_string()));
+        match signaling::exchange_offer(
+            &fb,
+            &cfg.prompt,
+            &offer_sdp,
+            &cfg.model,
+            &cfg.reasoning,
+            proxy_override.as_deref(),
+        )
+        .await
+        {
+            Ok(ans) => (
+                ans,
+                fb.email
+                    .or(fb.plan_type)
+                    .unwrap_or_else(|| "codex-auth".to_string()),
+            ),
+            Err(e) => {
+                let msg = e.message().to_string();
+                logx::error("HTTP", &msg);
+                emit(UiEvent::Error(msg.clone()));
+                shared_state.set_live_status("Error", None, None);
+                summary.error = Some(msg);
+                return summary;
+            }
+        }
+    } else {
+        let mut chosen_ans = None;
+        let mut chosen_label = String::new();
+        let mut last_err = "No enabled accounts available".to_string();
+        let total = candidates.len();
+
+        for (idx, mut acct) in candidates.into_iter().enumerate() {
+            if stop_flag.load(Ordering::Relaxed) {
+                emit(UiEvent::Finished("Cancelled".to_string()));
+                shared_state.set_live_status("Idle", None, None);
+                return summary;
+            }
+            let label = acct.display_name();
+            let now = auth::now_unix_secs();
+
+            // Proactive OAuth refresh if token is expired or empty and refresh_token is available
+            if auto_refresh && (acct.access_token.is_empty() || acct.is_expired(now)) {
+                if let Some(ref rt) = acct.refresh_token.clone() {
+                    emit(UiEvent::Connecting(format!("Refreshing {}…", label)));
+                    match refresh_oauth_token(rt, proxy_override.as_deref()).await {
+                        Ok((new_at, new_rt, new_id)) => {
+                            if let Ok(mut store) = shared_state.store.lock() {
+                                if let Ok(updated) =
+                                    store.apply_refreshed_tokens(&acct.id, new_at, new_rt, new_id)
+                                {
+                                    acct = updated;
+                                }
+                            }
+                        }
+                        Err(re) => {
+                            logx::warn(
+                                "ACCT",
+                                &format!("Pre-refresh failed for {}: {}", label, re),
+                            );
+                            if let Ok(mut store) = shared_state.store.lock() {
+                                store.mark_error(&acct.id, &re);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if acct.access_token.is_empty() {
+                last_err = format!("Account {} has no usable access_token", label);
+                continue;
+            }
+
+            let step_msg = if total > 1 {
+                format!("Connecting ({}/{}: {})…", idx + 1, total, label)
+            } else {
+                format!("Connecting ({})…", label)
+            };
+            emit(UiEvent::Connecting(step_msg));
+            shared_state.set_live_status("Connecting", Some(label.clone()), None);
+
+            let codex_auth = acct.to_codex_auth();
+            match signaling::exchange_offer(
+                &codex_auth,
+                &cfg.prompt,
+                &offer_sdp,
+                &cfg.model,
+                &cfg.reasoning,
+                proxy_override.as_deref(),
+            )
+            .await
+            {
+                Ok(ans) => {
+                    if let Ok(mut store) = shared_state.store.lock() {
+                        store.mark_used(&acct.id);
+                    }
+                    chosen_ans = Some(ans);
+                    chosen_label = label;
+                    break;
+                }
+                Err(SignalingError::AuthExpired(msg)) => {
+                    logx::warn("ACCT", &format!("{} returned 401: {}", label, msg));
+                    // Reactive OAuth refresh retry once on 401
+                    let mut retry_ok = None;
+                    if auto_refresh {
+                        if let Some(ref rt) = acct.refresh_token.clone() {
+                            emit(UiEvent::Connecting(format!("Refreshing {}…", label)));
+                            match refresh_oauth_token(rt, proxy_override.as_deref()).await {
+                                Ok((new_at, new_rt, new_id)) => {
+                                    if let Ok(mut store) = shared_state.store.lock() {
+                                        if let Ok(updated) = store.apply_refreshed_tokens(
+                                            &acct.id, new_at, new_rt, new_id,
+                                        ) {
+                                            acct = updated;
+                                        }
+                                    }
+                                    if let Ok(ans2) = signaling::exchange_offer(
+                                        &acct.to_codex_auth(),
+                                        &cfg.prompt,
+                                        &offer_sdp,
+                                        &cfg.model,
+                                        &cfg.reasoning,
+                                        proxy_override.as_deref(),
+                                    )
+                                    .await
+                                    {
+                                        retry_ok = Some(ans2);
+                                    }
+                                }
+                                Err(re) => {
+                                    logx::warn(
+                                        "ACCT",
+                                        &format!("401 refresh failed for {}: {}", label, re),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    if let Some(ans2) = retry_ok {
+                        if let Ok(mut store) = shared_state.store.lock() {
+                            store.mark_used(&acct.id);
+                        }
+                        chosen_ans = Some(ans2);
+                        chosen_label = label;
+                        break;
+                    }
+                    if let Ok(mut store) = shared_state.store.lock() {
+                        store.mark_error(&acct.id, &msg);
+                    }
+                    last_err = msg;
+                }
+                Err(SignalingError::RateLimited(msg)) => {
+                    logx::warn(
+                        "ACCT",
+                        &format!("{} hit HTTP 429; cooling down & failing over", label),
+                    );
+                    if let Ok(mut store) = shared_state.store.lock() {
+                        store.mark_rate_limited(&acct.id, &msg);
+                    }
+                    last_err = msg;
+                }
+                Err(SignalingError::Other(msg)) => {
+                    logx::error("HTTP", &msg);
+                    if let Ok(mut store) = shared_state.store.lock() {
+                        store.mark_error(&acct.id, &msg);
+                    }
+                    last_err = msg;
+                    break;
+                }
+            }
+        }
+
+        match chosen_ans {
+            Some(ans) => (ans, chosen_label),
+            None => {
+                emit(UiEvent::Error(last_err.clone()));
+                shared_state.set_live_status("Error", None, None);
+                summary.error = Some(last_err);
+                return summary;
+            }
         }
     };
 
     if let Err(e) = rtc.set_answer_sdp(&answer.sdp) {
         logx::error("RTC", &e);
         emit(UiEvent::Error(e.clone()));
+        shared_state.set_live_status("Error", Some(active_acct_label), None);
         summary.error = Some(e);
         return summary;
     }
@@ -247,8 +439,9 @@ pub async fn run_session(
                             logx::info(
                                 "RTC",
                                 &format!(
-                                    "session.created id={}",
-                                    session_id.as_deref().unwrap_or("?")
+                                    "session.created id={} (account={})",
+                                    session_id.as_deref().unwrap_or("?"),
+                                    active_acct_label
                                 ),
                             );
                         }
@@ -261,6 +454,7 @@ pub async fn run_session(
                             let msg = format!("Session error: {}", em);
                             logx::error("RTC", &msg);
                             emit(UiEvent::Error(msg.clone()));
+                            shared_state.set_live_status("Error", Some(active_acct_label), None);
                             summary.error = Some(msg);
                             return summary;
                         }
@@ -272,6 +466,7 @@ pub async fn run_session(
                 let msg = "WebRTC channel closed before session.created".to_string();
                 logx::error("RTC", &msg);
                 emit(UiEvent::Error(msg.clone()));
+                shared_state.set_live_status("Error", Some(active_acct_label), None);
                 summary.error = Some(msg);
                 return summary;
             }
@@ -282,14 +477,16 @@ pub async fn run_session(
         let msg = "Timed out waiting for session.created".to_string();
         logx::error("RTC", &msg);
         emit(UiEvent::Error(msg.clone()));
+        shared_state.set_live_status("Error", Some(active_acct_label), None);
         summary.error = Some(msg);
         return summary;
     }
 
     summary.session_id = session_id.clone();
+    shared_state.set_live_status("Live", Some(active_acct_label.clone()), session_id.clone());
     emit(UiEvent::Live {
         session_id: session_id.clone().unwrap_or_default(),
-        status: "Live · streaming".to_string(),
+        status: format!("Live · {}", active_acct_label),
     });
 
     // Shared cursor tracking (used in PrintWindow test mode) + inspect keyframe flag
@@ -318,6 +515,7 @@ pub async fn run_session(
         Err(e) => {
             logx::error("VIDEO", &e);
             emit(UiEvent::Error(e.clone()));
+            shared_state.set_live_status("Error", Some(active_acct_label), None);
             summary.error = Some(e);
             return summary;
         }
@@ -342,6 +540,7 @@ pub async fn run_session(
     let rtc_w = rtc.clone();
     let ui_tx_w = ui_tx.clone();
     let stop_w = stop_flag.clone();
+    let shared_w = shared_state.clone();
     let hwnd_addr = target_hwnd;
     let cax_w = cursor_ax.clone();
     let cay_w = cursor_ay.clone();
@@ -383,8 +582,10 @@ pub async fn run_session(
                     if let Ok(mut g) = last_note_w.lock() {
                         *g = Some(note.clone());
                     }
+                    shared_w.update_live_metrics(None, Some(note.clone()));
                     let _ = ui_tx_w.send(UiEvent::AiMessage(note));
                 } else if !outcome.summary.ends_with("()") {
+                    shared_w.update_live_metrics(None, Some(outcome.summary.clone()));
                     let _ = ui_tx_w.send(UiEvent::ActionUpdate(outcome.summary.clone()));
                 }
                 results.push((rc.command_id, outcome.status, ts));
@@ -445,6 +646,7 @@ pub async fn run_session(
             _ = stats_tick.tick() => {
                 rtc.request_stats();
                 let st = rtc.stats();
+                shared_state.update_live_metrics(Some(st.rtt_ms), None);
                 emit(UiEvent::Stats {
                     rtt_ms: st.rtt_ms,
                     frames_sent: st.frames_sent,
@@ -531,10 +733,13 @@ pub async fn run_session(
     summary.finished = exec_finished.load(Ordering::Relaxed);
 
     if summary.finished {
+        shared_state.set_live_status("Done", None, None);
         emit(UiEvent::Finished("Done".to_string()));
     } else if stop_flag.load(Ordering::Relaxed) {
+        shared_state.set_live_status("Stopped", None, None);
         emit(UiEvent::Finished("Stopped".to_string()));
     } else {
+        shared_state.set_live_status("Disconnected", None, None);
         emit(UiEvent::Finished("Disconnected".to_string()));
     }
     summary

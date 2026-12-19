@@ -1,0 +1,969 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>OpenDive 管理面板</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg-light: #f5f7fb;
+      --bg-dark: #0f172a;
+      --surface-light: #ffffff;
+      --surface-dark: #162033;
+      --surface-2-light: #f1f5f9;
+      --surface-2-dark: #1e293b;
+      --border-light: #e2e8f0;
+      --border-dark: #2c3b52;
+      --text-light: #0f172a;
+      --text-dark: #e2e8f0;
+      --muted-light: #64748b;
+      --muted-dark: #94a3b8;
+      --brand-light: #1d63b8;
+      --brand-dark: #60a5fa;
+      --brand-text-light: #ffffff;
+      --brand-text-dark: #0b192c;
+      --ok-light: #0f766e;
+      --ok-dark: #34d399;
+      --warn-light: #b45309;
+      --warn-dark: #fbbf24;
+      --err-light: #b91c1c;
+      --err-dark: #f87171;
+      --sb-track-light: #eef2f6;
+      --sb-track-dark: #162033;
+      --sb-thumb-light: #94a3b8;
+      --sb-thumb-dark: #475569;
+
+      --bg: var(--bg-light);
+      --surface: var(--surface-light);
+      --surface-2: var(--surface-2-light);
+      --border: var(--border-light);
+      --text: var(--text-light);
+      --muted: var(--muted-light);
+      --brand: var(--brand-light);
+      --brand-text: var(--brand-text-light);
+      --ok: var(--ok-light);
+      --warn: var(--warn-light);
+      --err: var(--err-light);
+      --sb-track: var(--sb-track-light);
+      --sb-thumb: var(--sb-thumb-light);
+
+      @media (prefers-color-scheme: dark) {
+        --bg: var(--bg-dark);
+        --surface: var(--surface-dark);
+        --surface-2: var(--surface-2-dark);
+        --border: var(--border-dark);
+        --text: var(--text-dark);
+        --muted: var(--muted-dark);
+        --brand: var(--brand-dark);
+        --brand-text: var(--brand-text-dark);
+        --ok: var(--ok-dark);
+        --warn: var(--warn-dark);
+        --err: var(--err-dark);
+        --sb-track: var(--sb-track-dark);
+        --sb-thumb: var(--sb-thumb-dark);
+      }
+
+      @supports (color: light-dark(white, black)) {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --surface-2: light-dark(var(--surface-2-light), var(--surface-2-dark));
+        --border: light-dark(var(--border-light), var(--border-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --brand: light-dark(var(--brand-light), var(--brand-dark));
+        --brand-text: light-dark(var(--brand-text-light), var(--brand-text-dark));
+        --ok: light-dark(var(--ok-light), var(--ok-dark));
+        --warn: light-dark(var(--warn-light), var(--warn-dark));
+        --err: light-dark(var(--err-light), var(--err-dark));
+        --sb-track: light-dark(var(--sb-track-light), var(--sb-track-dark));
+        --sb-thumb: light-dark(var(--sb-thumb-light), var(--sb-thumb-dark));
+      }
+
+      accent-color: var(--brand);
+      scrollbar-color: var(--sb-thumb) var(--sb-track);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    .wrap {
+      max-inline-size: 1180px;
+      margin: 0 auto;
+      padding: 20px 20px 44px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-block-end: 18px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .logo {
+      inline-size: 38px;
+      block-size: 38px;
+      border-radius: 12px;
+      background: var(--brand);
+      color: var(--brand-text);
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 17px;
+      letter-spacing: -0.02em;
+    }
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+    }
+    .subtitle {
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .dot {
+      inline-size: 8px;
+      block-size: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .dot.live { background: #10b981; }
+    .dot.conn { background: var(--brand); }
+    .dot.err { background: var(--err); }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      margin-block-end: 18px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+    }
+    .kpi-label { font-size: 12px; color: var(--muted); }
+    .kpi-val {
+      font-size: 20px;
+      font-weight: 700;
+      margin-block-start: 4px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 16px;
+      margin-block-end: 18px;
+    }
+    @media (max-width: 900px) {
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+      margin-block-end: 18px;
+    }
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 15.5px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .dropzone {
+      border: 1.5px dashed var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+      background: var(--surface-2);
+      cursor: pointer;
+      transition: border-color 0.15s ease;
+    }
+    .dropzone:hover, .dropzone.over { border-color: var(--brand); }
+    .dropzone p { margin: 0; font-size: 13.5px; font-weight: 600; }
+    .dropzone small { color: var(--muted); font-size: 12px; }
+
+    textarea, input[type="text"], input[type="number"], select {
+      inline-size: 100%;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+    }
+    textarea {
+      min-block-size: 86px;
+      resize: vertical;
+      font-family: ui-monospace, Consolas, monospace;
+      margin-block-start: 10px;
+    }
+
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-block-start: 10px;
+    }
+
+    button {
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      border-radius: 9px;
+      padding: 7px 12px;
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    button:hover { border-color: var(--brand); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.primary {
+      background: var(--brand);
+      border-color: var(--brand);
+      color: var(--brand-text);
+    }
+    button.danger { color: var(--err); }
+    button.sm { padding: 4px 9px; font-size: 12px; border-radius: 7px; }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px 12px;
+    }
+    .field label {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+      margin-block-end: 4px;
+    }
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      margin-block-start: 6px;
+    }
+
+    /* Responsive semantic table per modern-web-guidance */
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      max-block-size: min(520px, 70vh);
+      container-type: inline-size;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+    .table-wrapper:focus-visible {
+      outline: 2px solid var(--brand);
+      outline-offset: 2px;
+    }
+    table {
+      inline-size: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 13px;
+      --label-2: "套餐 / 状态";
+      --label-3: "5h / 7d 订阅额度";
+      --label-4: "凭证信息";
+      --label-5: "操作";
+    }
+    caption.sr-only {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 2;
+      background: var(--surface-2);
+    }
+    th, td {
+      text-align: start;
+      padding: 10px 12px;
+      border-block-end: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    thead th {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    tbody th {
+      position: sticky;
+      inset-inline-start: 0;
+      z-index: 1;
+      background: var(--surface);
+      font-weight: 600;
+      min-inline-size: 185px;
+    }
+    tbody tr:last-child th,
+    tbody tr:last-child td { border-block-end: none; }
+
+    @container (width < 760px) {
+      table, thead, tbody, tr, th, td { display: block; }
+      thead { display: none; }
+      tbody tr {
+        margin: 10px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      tbody th {
+        position: sticky;
+        inset-block-start: 0;
+        z-index: 2;
+        background: var(--surface-2);
+      }
+      td { border-block-end: 1px solid var(--border); }
+      td:nth-child(2)::before { content: var(--label-2) "："; color: var(--muted); font-weight: 600; margin-inline-end: 6px; }
+      td:nth-child(3)::before { content: var(--label-3) "："; color: var(--muted); font-weight: 600; display: block; margin-block-end: 4px; }
+      td:nth-child(4)::before { content: var(--label-4) "："; color: var(--muted); font-weight: 600; margin-inline-end: 6px; }
+      td:nth-child(5)::before { content: var(--label-5) "："; color: var(--muted); font-weight: 600; display: block; margin-block-end: 6px; }
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      margin-inline-end: 4px;
+    }
+    .badge.ok { color: var(--ok); }
+    .badge.warn { color: var(--warn); }
+    .badge.err { color: var(--err); }
+    .badge.active { background: var(--brand); border-color: var(--brand); color: var(--brand-text); }
+
+    .bar-wrap { min-inline-size: 170px; }
+    .bar-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11.5px;
+      margin-block: 3px;
+    }
+    .bar-track {
+      flex: 1;
+      block-size: 7px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .bar-fill {
+      block-size: 100%;
+      background: var(--brand);
+      border-radius: 999px;
+    }
+    .bar-fill.high { background: var(--warn); }
+    .bar-fill.full { background: var(--err); }
+
+    .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--muted); }
+    .err-note { font-size: 11.5px; color: var(--err); margin-block-start: 3px; max-inline-size: 240px; }
+
+    .toast {
+      position: fixed;
+      inset-block-end: 18px;
+      inset-inline-end: 18px;
+      max-inline-size: 420px;
+      background: var(--surface);
+      border: 1px solid var(--brand);
+      color: var(--text);
+      padding: 10px 14px;
+      border-radius: 11px;
+      font-size: 13px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+      z-index: 50;
+      display: none;
+    }
+    .toast.show { display: block; }
+
+    pre.logs {
+      margin: 10px 0 0;
+      padding: 12px;
+      border-radius: 10px;
+      background: #0b1220;
+      color: #cbd5e1;
+      color-scheme: dark;
+      accent-color: var(--brand);
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 12px;
+      max-block-size: 320px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+
+    footer {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--muted);
+      padding-block-start: 6px;
+    }
+    footer a { color: var(--brand); text-decoration: none; font-weight: 600; }
+    footer a:hover { text-decoration: underline; }
+
+    /* Native modal dialog per modern-web-guidance */
+    dialog {
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      background: var(--surface);
+      color: var(--text);
+      padding: 20px;
+      max-inline-size: min(420px, 92vw);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+    }
+    dialog:modal {
+      overscroll-behavior: contain;
+    }
+    dialog::backdrop {
+      background: rgba(15, 23, 42, 0.55);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+    dialog h1 { font-size: 17px; margin: 0 0 8px; }
+    dialog p { margin: 0 0 16px; font-size: 13.5px; color: var(--muted); }
+    .dialog-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    @supports not (scrollbar-color: auto) {
+      .table-wrapper, pre.logs { scrollbar-width: auto; }
+      .table-wrapper::-webkit-scrollbar, pre.logs::-webkit-scrollbar { width: 10px; height: 10px; }
+      .table-wrapper::-webkit-scrollbar-thumb, pre.logs::-webkit-scrollbar-thumb { background: var(--sb-thumb); border-radius: 6px; }
+      .table-wrapper::-webkit-scrollbar-track, pre.logs::-webkit-scrollbar-track { background: var(--sb-track); }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <div class="logo">OD</div>
+        <div>
+          <h1>OpenDive 管理面板</h1>
+          <div class="subtitle">CPA / Codex 订阅池管理 · 自动续期与故障切换 · 仅限本机 127.0.0.1 访问</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span class="live-pill"><span id="live-dot" class="dot"></span><span id="live-text">Idle</span></span>
+        <button type="button" id="btn-scan-quick">扫描本机 Codex / CPA</button>
+        <button type="button" id="btn-check-all" class="primary">检测全部额度</button>
+      </div>
+    </header>
+
+    <section class="kpi-grid">
+      <div class="kpi"><div class="kpi-label">可用订阅 / 总数</div><div class="kpi-val" id="kpi-count">0 / 0</div></div>
+      <div class="kpi"><div class="kpi-label">当前默认账号</div><div class="kpi-val" id="kpi-active">未选择</div></div>
+      <div class="kpi"><div class="kpi-label">多账号路由策略</div><div class="kpi-val" id="kpi-strategy">failover</div></div>
+      <div class="kpi"><div class="kpi-label">数据存储目录</div><div class="kpi-val" id="kpi-dir" style="font-size:13px;font-weight:600;margin-block-start:9px">—</div></div>
+    </section>
+
+    <div class="grid-2">
+      <section class="card" style="margin-block-end:0">
+        <h2>CPA / Codex 订阅导入</h2>
+        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="点击或拖拽上传 CPA 或 Codex JSON 文件">
+          <p>拖拽或点击选择 <code>codex-*.json</code> / <code>auth.json</code>（支持多选）</p>
+          <small>兼容 CLIProxyAPI 平铺格式、Codex CLI 嵌套格式、JSON 数组与 NDJSON，自动过滤非 Codex 通道</small>
+          <input id="file-input" type="file" accept=".json,application/json" multiple hidden>
+        </div>
+        <textarea id="paste-json" placeholder='也可以直接粘贴单个或多个 CPA / Codex auth.json 内容，例如 {"type":"codex","access_token":"eyJ...","refresh_token":"rt_...","account_id":"..."}'></textarea>
+        <div class="row">
+          <button type="button" id="btn-import-paste" class="primary">导入粘贴内容</button>
+          <input id="custom-dir" type="text" placeholder="可选：自定义 CPA auth-dir 目录路径" style="flex:1;min-inline-size:180px">
+          <button type="button" id="btn-scan-dir">扫描目录</button>
+        </div>
+      </section>
+
+      <section class="card" style="margin-block-end:0">
+        <h2>会话与网络参数</h2>
+        <div class="form-grid">
+          <div class="field">
+            <label for="set-model">模型</label>
+            <input id="set-model" type="text" value="sd-fast">
+          </div>
+          <div class="field">
+            <label for="set-reasoning">推理强度</label>
+            <select id="set-reasoning">
+              <option value="low">low（快速/省额）</option>
+              <option value="medium">medium（均衡）</option>
+              <option value="high">high（深度）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="set-fps">推流帧率（FPS）</label>
+            <input id="set-fps" type="number" min="1" max="30" value="8">
+          </div>
+          <div class="field">
+            <label for="set-strategy">多账号调度策略</label>
+            <select id="set-strategy">
+              <option value="failover">failover（默认优先，429/401 自动切换）</option>
+              <option value="round_robin">round_robin（多账号轮询）</option>
+              <option value="pinned">pinned（仅锁定默认账号）</option>
+            </select>
+          </div>
+        </div>
+        <div class="field" style="margin-block-start:10px">
+          <label for="set-proxy">代理覆盖（留空自动探测系统代理与 TUN；填 <code>direct</code> 强制直连）</label>
+          <input id="set-proxy" type="text" placeholder="例如 http://127.0.0.1:7890 或留空自动">
+        </div>
+        <label class="check-row"><input id="set-autorefresh" type="checkbox" checked> Token 过期或 401 时自动通过 refresh_token 续期</label>
+        <label class="check-row"><input id="set-mic" type="checkbox" checked> 新会话默认开启 48 kHz 麦克风语音流</label>
+        <div class="row">
+          <button type="button" id="btn-save-settings" class="primary">保存配置</button>
+        </div>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>
+        <span>已导入订阅账号池</span>
+        <span class="mono" id="acct-hint">前端永不回显明文 Token</span>
+      </h2>
+      <div tabindex="0" role="region" aria-labelledby="accounts-caption" class="table-wrapper">
+        <table>
+          <caption id="accounts-caption" class="sr-only">OpenDive 已导入的 Codex 与 CPA 订阅账号列表</caption>
+          <thead>
+            <tr>
+              <th scope="col">账号 / 来源</th>
+              <th scope="col">套餐 / 状态</th>
+              <th scope="col">5h / 7d 订阅额度</th>
+              <th scope="col">凭证信息</th>
+              <th scope="col">操作</th>
+            </tr>
+          </thead>
+          <tbody id="acct-tbody">
+            <tr><td colspan="5" style="text-align:center;color:var(--muted);padding:26px">正在加载账号池…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <details id="log-details">
+        <summary style="cursor:pointer;font-weight:700;font-size:14.5px">本地脱敏诊断日志（点击展开）</summary>
+        <div class="row">
+          <button type="button" id="btn-refresh-logs" class="sm">刷新日志</button>
+          <span class="mono" id="log-path"></span>
+        </div>
+        <pre id="log-box" class="logs">点击“刷新日志”加载最近 120 行日志…</pre>
+      </details>
+    </section>
+
+    <footer>
+      <span>OpenDive · 纯 Rust 高性能 Skydive 客户端（单文件内嵌面板）</span>
+      <span>社区致谢：<a href="https://linux.do/" target="_blank" rel="noopener noreferrer">Linux DO 社区</a></span>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <h1 id="confirm-title">确认删除该订阅账号？</h1>
+    <p id="confirm-body">将仅从 OpenDive 本地账号池移除，不会删除原 ~/.codex 或 CPA 原始文件。</p>
+    <form method="dialog" class="dialog-actions">
+      <button type="submit" value="cancel" autofocus>取消</button>
+      <button type="submit" value="delete" class="danger">确认删除</button>
+    </form>
+  </dialog>
+
+  <script>
+    let currentAccounts = [];
+    let pendingDeleteId = null;
+
+    const $ = (id) => document.getElementById(id);
+    const toastEl = $('toast');
+    let toastTimer = null;
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 4200);
+    }
+
+    async function api(path, opts = {}) {
+      const res = await fetch(path, {
+        headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+        ...opts,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      return data;
+    }
+
+    function fmtExpiry(exp) {
+      if (!exp) return '未知有效期';
+      const diff = exp - Math.floor(Date.now() / 1000);
+      if (diff <= 0) return '已过期';
+      const d = Math.floor(diff / 86400);
+      const h = Math.floor((diff % 86400) / 3600);
+      const m = Math.floor((diff % 3600) / 60);
+      if (d > 0) return `剩余 ${d}天${h}小时`;
+      if (h > 0) return `剩余 ${h}小时${m}分`;
+      return `剩余 ${m}分钟`;
+    }
+
+    function fmtReset(sec) {
+      if (sec == null) return '';
+      const d = Math.floor(sec / 86400);
+      const h = Math.floor((sec % 86400) / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      if (d > 0) return `${d}d${h}h后重置`;
+      if (h > 0) return `${h}h${m}m后重置`;
+      return `${m}m后重置`;
+    }
+
+    function statusBadge(st) {
+      const map = {
+        ready: ['可用', 'ok'],
+        expiring: ['即将过期', 'warn'],
+        expired: ['已过期', 'err'],
+        cooldown: ['429 冷却中', 'warn'],
+        quota_full: ['额度已满', 'err'],
+        disabled: ['已停用', ''],
+      };
+      const [label, cls] = map[st] || [st, ''];
+      return `<span class="badge ${cls}">${esc(label)}</span>`;
+    }
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+
+    function renderBar(name, pct, resetSec) {
+      if (pct == null) return '';
+      const p = Math.max(0, Math.min(100, Math.round(pct)));
+      const cls = p >= 95 ? 'full' : (p >= 75 ? 'high' : '');
+      return `<div class="bar-row">
+        <span style="min-inline-size:24px">${name}</span>
+        <div class="bar-track"><div class="bar-fill ${cls}" style="inline-size:${p}%"></div></div>
+        <span style="min-inline-size:34px;text-align:end;font-weight:600">${p}%</span>
+        <span class="mono" style="font-size:11px">${esc(fmtReset(resetSec))}</span>
+      </div>`;
+    }
+
+    function renderAccounts(accounts) {
+      currentAccounts = accounts || [];
+      const tbody = $('acct-tbody');
+      const readyCount = currentAccounts.filter((a) => a.enabled && a.status === 'ready').length;
+      $('kpi-count').textContent = `${readyCount} / ${currentAccounts.length}`;
+      const act = currentAccounts.find((a) => a.is_active);
+      $('kpi-active').textContent = act ? act.label : '未选择（回退 ~/.codex）';
+
+      if (!currentAccounts.length) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:26px">账号池为空 — 拖拽 CPA / Codex JSON 或点击右上角「扫描本机 Codex / CPA」一键导入</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = currentAccounts.map((a) => {
+        const quotaHtml = a.quota
+          ? `<div class="bar-wrap">${renderBar('5h', a.quota.primary_used_percent, a.quota.primary_reset_after_secs)}${renderBar('7d', a.quota.secondary_used_percent, a.quota.secondary_reset_after_secs)}</div>`
+          : '<span class="mono">未检测（点“测额”获取实时 5h/7d 额度）</span>';
+        const errHtml = a.last_error ? `<div class="err-note">${esc(a.last_error)}</div>` : '';
+        const acctShort = a.account_id ? a.account_id.slice(0, 8) + '…' : '—';
+        return `<tr>
+          <th scope="row">
+            <div>${esc(a.label)} ${a.is_active ? '<span class="badge active">默认</span>' : ''}</div>
+            <div class="mono">${esc(a.source)} · ID ${esc(acctShort)}</div>
+            ${errHtml}
+          </th>
+          <td>
+            <span class="badge">${esc((a.plan_type || 'unknown').toUpperCase())}</span>
+            ${statusBadge(a.status)}
+          </td>
+          <td>${quotaHtml}</td>
+          <td>
+            <div class="mono">${esc(a.token_preview)}</div>
+            <div class="mono">${esc(fmtExpiry(a.exp_unix))} · ${a.has_refresh_token ? '支持自动续期' : '无 Refresh'}</div>
+          </td>
+          <td>
+            <div class="row" style="margin:0">
+              ${!a.is_active ? `<button type="button" class="sm" data-act="activate" data-id="${esc(a.id)}">设为默认</button>` : ''}
+              <button type="button" class="sm" data-act="check" data-id="${esc(a.id)}">测额</button>
+              ${a.has_refresh_token ? `<button type="button" class="sm" data-act="refresh" data-id="${esc(a.id)}">续期</button>` : ''}
+              <button type="button" class="sm" data-act="toggle" data-id="${esc(a.id)}" data-enabled="${!a.enabled}">${a.enabled ? '停用' : '启用'}</button>
+              <button type="button" class="sm danger" data-act="delete" data-id="${esc(a.id)}" data-label="${esc(a.label)}">删除</button>
+            </div>
+          </td>
+        </tr>`;
+      }).join('');
+    }
+
+    function renderLive(live) {
+      if (!live) return;
+      const dot = $('live-dot');
+      dot.className = 'dot ' + (live.state === 'Live' ? 'live' : live.state === 'Connecting' ? 'conn' : live.state === 'Error' ? 'err' : '');
+      let txt = live.state || 'Idle';
+      if (live.active_account) txt += ' · ' + live.active_account;
+      if (live.rtt_ms > 0.5) txt += ` · ${Math.round(live.rtt_ms)}ms`;
+      $('live-text').textContent = txt;
+    }
+
+    function applySettingsToForm(s) {
+      if (!s) return;
+      $('set-model').value = s.model || 'sd-fast';
+      $('set-reasoning').value = s.reasoning || 'low';
+      $('set-fps').value = s.fps || 8;
+      $('set-strategy').value = s.strategy || 'failover';
+      $('set-proxy').value = s.proxy_override || '';
+      $('set-autorefresh').checked = !!s.auto_refresh;
+      $('set-mic').checked = !!s.enable_mic;
+      $('kpi-strategy').textContent = s.strategy || 'failover';
+    }
+
+    async function loadOverview(updateForm = true) {
+      try {
+        const data = await api('/api/overview');
+        $('kpi-dir').textContent = data.data_dir || '—';
+        renderLive(data.live);
+        renderAccounts(data.accounts);
+        if (updateForm) applySettingsToForm(data.settings);
+      } catch (e) {
+        showToast('加载状态失败: ' + e.message);
+      }
+    }
+
+    async function importFiles(fileList) {
+      const files = [];
+      for (const f of fileList) {
+        files.push({ name: f.name, content: await f.text() });
+      }
+      if (!files.length) return;
+      try {
+        const res = await api('/api/accounts/import', {
+          method: 'POST',
+          body: JSON.stringify({ files }),
+        });
+        renderAccounts(res.accounts);
+        const s = res.summary;
+        let msg = `导入完成：新增 ${s.imported}，更新 ${s.updated}，跳过 ${s.skipped}`;
+        if (s.warnings && s.warnings.length) msg += '（' + s.warnings[0] + '）';
+        showToast(msg);
+      } catch (e) {
+        showToast('导入失败: ' + e.message);
+      }
+    }
+
+    const dz = $('dropzone');
+    const fi = $('file-input');
+    dz.addEventListener('click', () => fi.click());
+    dz.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fi.click(); } });
+    fi.addEventListener('change', () => { importFiles(fi.files); fi.value = ''; });
+    dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('over'); });
+    dz.addEventListener('dragleave', () => dz.classList.remove('over'));
+    dz.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dz.classList.remove('over');
+      if (e.dataTransfer?.files?.length) importFiles(e.dataTransfer.files);
+    });
+
+    $('btn-import-paste').addEventListener('click', async () => {
+      const raw = $('paste-json').value.trim();
+      if (!raw) return showToast('请先粘贴 CPA / Codex JSON 内容');
+      try {
+        const res = await api('/api/accounts/import', {
+          method: 'POST',
+          body: JSON.stringify({ raw, source: 'paste' }),
+        });
+        renderAccounts(res.accounts);
+        const s = res.summary;
+        let msg = `导入完成：新增 ${s.imported}，更新 ${s.updated}，跳过 ${s.skipped}`;
+        if (s.warnings && s.warnings.length) msg += '（' + s.warnings[0] + '）';
+        showToast(msg);
+        if (s.imported > 0 || s.updated > 0) $('paste-json').value = '';
+      } catch (e) {
+        showToast('导入失败: ' + e.message);
+      }
+    });
+
+    async function doScan(customDir) {
+      try {
+        const res = await api('/api/accounts/scan', {
+          method: 'POST',
+          body: JSON.stringify({ custom_dir: customDir || null }),
+        });
+        renderAccounts(res.accounts);
+        const s = res.summary;
+        showToast(`扫描完成：新增 ${s.imported}，更新 ${s.updated}，跳过 ${s.skipped}`);
+      } catch (e) {
+        showToast('扫描失败: ' + e.message);
+      }
+    }
+    $('btn-scan-quick').addEventListener('click', () => doScan(null));
+    $('btn-scan-dir').addEventListener('click', () => doScan($('custom-dir').value.trim()));
+
+    $('btn-check-all').addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget;
+      btn.disabled = true;
+      btn.textContent = '检测中…';
+      try {
+        const res = await api('/api/accounts/check-all', { method: 'POST', body: '{}' });
+        renderAccounts(res.accounts);
+        showToast(`已检测 ${res.checked} 个账号` + (res.errors.length ? `，${res.errors.length} 个失败` : ''));
+      } catch (e) {
+        showToast('批量检测失败: ' + e.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '检测全部额度';
+      }
+    });
+
+    $('btn-save-settings').addEventListener('click', async () => {
+      const payload = {
+        model: $('set-model').value.trim() || 'sd-fast',
+        reasoning: $('set-reasoning').value,
+        fps: parseInt($('set-fps').value, 10) || 8,
+        strategy: $('set-strategy').value,
+        proxy_override: $('set-proxy').value.trim() || null,
+        auto_refresh: $('set-autorefresh').checked,
+        enable_mic: $('set-mic').checked,
+        panel_port: 17891,
+      };
+      try {
+        const res = await api('/api/settings', { method: 'POST', body: JSON.stringify(payload) });
+        applySettingsToForm(res.settings);
+        showToast('配置已保存，下一次启动会话即时生效');
+      } catch (e) {
+        showToast('保存失败: ' + e.message);
+      }
+    });
+
+    const confirmDialog = $('confirm-dialog');
+    confirmDialog.addEventListener('close', async () => {
+      const rv = confirmDialog.returnValue;
+      confirmDialog.returnValue = '';
+      const id = pendingDeleteId;
+      pendingDeleteId = null;
+      if (rv === 'delete' && id) {
+        try {
+          const res = await api('/api/accounts/' + encodeURIComponent(id), { method: 'DELETE' });
+          renderAccounts(res.accounts);
+          showToast('已删除该订阅账号');
+        } catch (e) {
+          showToast('删除失败: ' + e.message);
+        }
+      }
+    });
+
+    $('acct-tbody').addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-act]');
+      if (!btn) return;
+      const act = btn.dataset.act;
+      const id = btn.dataset.id;
+      if (act === 'delete') {
+        pendingDeleteId = id;
+        $('confirm-title').textContent = `确认删除 ${btn.dataset.label || id}？`;
+        confirmDialog.showModal();
+        return;
+      }
+      btn.disabled = true;
+      try {
+        if (act === 'activate') {
+          const res = await api(`/api/accounts/${encodeURIComponent(id)}/activate`, { method: 'POST', body: '{}' });
+          renderAccounts(res.accounts);
+          showToast('已设为默认主账号');
+        } else if (act === 'toggle') {
+          const enabled = btn.dataset.enabled === 'true';
+          const res = await api(`/api/accounts/${encodeURIComponent(id)}/toggle`, {
+            method: 'POST',
+            body: JSON.stringify({ enabled }),
+          });
+          renderAccounts(res.accounts);
+          showToast(enabled ? '已启用账号' : '已停用账号');
+        } else if (act === 'refresh') {
+          const res = await api(`/api/accounts/${encodeURIComponent(id)}/refresh`, { method: 'POST', body: '{}' });
+          renderAccounts(res.accounts);
+          showToast('OAuth Token 续期成功');
+        } else if (act === 'check') {
+          const res = await api(`/api/accounts/${encodeURIComponent(id)}/check`, { method: 'POST', body: '{}' });
+          renderAccounts(res.accounts);
+          showToast('实时订阅额度已刷新');
+        }
+      } catch (err) {
+        showToast('操作失败: ' + err.message);
+        loadOverview(false);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    async function loadLogs() {
+      try {
+        const res = await api('/api/logs');
+        $('log-path').textContent = res.path || '';
+        $('log-box').textContent = res.tail || '(暂无日志)';
+      } catch (e) {
+        $('log-box').textContent = '加载日志失败: ' + e.message;
+      }
+    }
+    $('btn-refresh-logs').addEventListener('click', loadLogs);
+    $('log-details').addEventListener('toggle', () => {
+      if ($('log-details').open) loadLogs();
+    });
+
+    loadOverview(true);
+    setInterval(() => loadOverview(false), 5000);
+  </script>
+</body>
+</html>

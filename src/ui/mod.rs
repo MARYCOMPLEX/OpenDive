@@ -4,13 +4,15 @@
 
 pub mod render;
 
+use crate::core::accounts::SharedAppState;
 use crate::core::logx;
 use crate::core::session::{self, SessionConfig, SessionHandle, UiEvent};
 use crate::media::capture;
 use crate::platform::win32;
+use crate::web;
 use render::{
     blend_gdi_text, dist, draw_circle_aa, draw_fill_stroke_pill, draw_mic_icon, draw_play_triangle,
-    draw_rounded_rect_aa, draw_segment_aa, draw_shadow_pill, draw_spinner_arc,
+    draw_rounded_rect_aa, draw_segment_aa, draw_shadow_pill, draw_sliders_icon, draw_spinner_arc,
     draw_wifi_alert_icon, measure_text_width, sd_rounded_box,
 };
 use std::process::Command;
@@ -30,12 +32,16 @@ const TOP_H: f32 = 54.0;
 const TOP_R: f32 = 27.0;
 
 // Edit box region inside top pill (logical px)
-const EDIT_X: f32 = 60.0;
+const EDIT_X: f32 = 58.0;
 const EDIT_Y: f32 = 32.0;
-const EDIT_W: f32 = 258.0;
+const EDIT_W: f32 = 224.0;
 const EDIT_H: f32 = 26.0;
 
 // Buttons (logical px)
+const PANEL_CX: f32 = 304.0;
+const PANEL_CY: f32 = 45.0;
+const PANEL_R: f32 = 15.5;
+
 const MIC_CX: f32 = 343.0;
 const MIC_CY: f32 = 45.0;
 const MIC_R: f32 = 16.5;
@@ -58,15 +64,17 @@ const SMOKE_TIMER_ID: usize = 2;
 
 #[derive(Clone, Debug)]
 pub struct UiOptions {
-    pub model: String,
-    pub reasoning: String,
-    pub fps: u32,
-    pub enable_mic: bool,
+    pub model: Option<String>,
+    pub reasoning: Option<String>,
+    pub fps: Option<u32>,
+    pub force_no_mic: bool,
     pub initial_prompt: String,
     pub window_title: Option<String>,
     pub smoke_ui_ms: Option<u64>,
     pub ui_screenshot: Option<String>,
     pub preview_error: Option<String>,
+    pub open_panel_on_start: bool,
+    pub panel_port: Option<u16>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -87,6 +95,7 @@ enum UiPhase {
 enum Hit {
     None,
     Drag,
+    Panel,
     Mic,
     Action,
     Close,
@@ -123,6 +132,7 @@ struct AppState {
     win_y: i32,
 
     opts: UiOptions,
+    shared: Arc<SharedAppState>,
     phase: UiPhase,
     last_prompt: String,
     mic_enabled: Arc<AtomicBool>,
@@ -192,6 +202,9 @@ impl AppState {
         if dist(lx, ly, MIC_CX, MIC_CY) <= MIC_R + 1.0 {
             return Hit::Mic;
         }
+        if dist(lx, ly, PANEL_CX, PANEL_CY) <= PANEL_R + 1.0 {
+            return Hit::Panel;
+        }
         if matches!(self.phase, UiPhase::Error(_)) && self.retry_rect.contains(lx, ly) {
             return Hit::Retry;
         }
@@ -240,18 +253,20 @@ impl AppState {
         let (steer_tx, steer_rx) = mpsc::unbounded_channel();
         let (ui_tx, ui_rx) = mpsc::unbounded_channel();
 
+        let settings = self.shared.store.lock().unwrap().settings();
         let cfg = SessionConfig {
             prompt,
-            model: self.opts.model.clone(),
-            reasoning: self.opts.reasoning.clone(),
-            fps: self.opts.fps,
+            model: self.opts.model.clone().unwrap_or(settings.model),
+            reasoning: self.opts.reasoning.clone().unwrap_or(settings.reasoning),
+            fps: self.opts.fps.unwrap_or(settings.fps).clamp(1, 30),
             width: 1280,
             height: 720,
             window_title: self.opts.window_title.clone(),
             proof_file: None,
             save_frame: None,
             timeout_secs: None,
-            enable_mic: self.opts.enable_mic,
+            enable_mic: !self.opts.force_no_mic && settings.enable_mic,
+            proxy_override: settings.proxy_override,
         };
 
         self.session = Some(SessionHandle {
@@ -262,11 +277,27 @@ impl AppState {
         self.phase = UiPhase::Connecting("Connecting to Skydive…".to_string());
         self.dirty = true;
 
+        let shared = self.shared.clone();
         self.rt.spawn(async move {
-            let _ =
-                session::run_session(cfg, stop_flag, mic_enabled, mic_level, steer_rx, ui_tx).await;
+            let _ = session::run_session(
+                cfg,
+                shared,
+                stop_flag,
+                mic_enabled,
+                mic_level,
+                steer_rx,
+                ui_tx,
+            )
+            .await;
         });
         self.render();
+    }
+
+    fn on_open_panel(&self) {
+        if let Some(url) = self.shared.panel_url() {
+            logx::info("UI", &format!("Opening management panel: {}", url));
+            web::open_in_browser(&url);
+        }
     }
 
     fn stop_session_internal(&mut self) {
@@ -593,6 +624,33 @@ impl AppState {
             1.0 * s,
         );
 
+        // 2.5 Management Panel sliders button
+        let pcx = PANEL_CX * s;
+        let pcy = PANEL_CY * s;
+        let panel_bg = if self.hover == Hit::Panel {
+            (229, 231, 235)
+        } else {
+            (243, 244, 246)
+        };
+        let panel_fg = if self.hover == Hit::Panel {
+            (29, 99, 184)
+        } else {
+            (92, 100, 114)
+        };
+        draw_circle_aa(
+            &mut self.canvas,
+            w,
+            h,
+            pcx,
+            pcy,
+            PANEL_R * s,
+            panel_bg.0,
+            panel_bg.1,
+            panel_bg.2,
+            1.0,
+        );
+        draw_sliders_icon(&mut self.canvas, w, h, pcx, pcy, s, panel_fg);
+
         // 3. Mic toggle button
         let mcx = MIC_CX * s;
         let mcy = MIC_CY * s;
@@ -876,7 +934,7 @@ impl AppState {
     }
 }
 
-pub fn run_floating_ui(opts: UiOptions) -> i32 {
+pub fn run_floating_ui(opts: UiOptions, shared: Arc<SharedAppState>) -> i32 {
     win32::enable_dpi_awareness();
     unsafe {
         let hinst = win32::GetModuleHandleW(ptr::null());
@@ -1035,6 +1093,23 @@ pub fn run_floating_ui(opts: UiOptions) -> i32 {
             }
         };
 
+        let init_settings = shared.store.lock().unwrap().settings();
+        let panel_port = opts.panel_port.unwrap_or(init_settings.panel_port);
+        let init_mic = !opts.force_no_mic && init_settings.enable_mic;
+
+        if opts.smoke_ui_ms.is_none() {
+            match rt.block_on(web::start_panel_server(shared.clone(), panel_port)) {
+                Ok(url) => {
+                    if opts.open_panel_on_start {
+                        web::open_in_browser(&url);
+                    }
+                }
+                Err(e) => {
+                    logx::warn("WEB", &format!("Failed starting panel server: {}", e));
+                }
+            }
+        }
+
         let phase = if let Some(ref err_msg) = opts.preview_error {
             UiPhase::Error(err_msg.clone())
         } else {
@@ -1054,10 +1129,11 @@ pub fn run_floating_ui(opts: UiOptions) -> i32 {
             win_h,
             win_x,
             win_y,
-            mic_enabled: Arc::new(AtomicBool::new(opts.enable_mic)),
+            mic_enabled: Arc::new(AtomicBool::new(init_mic)),
             mic_level: Arc::new(AtomicU32::new(0.0f32.to_bits())),
             last_prompt: opts.initial_prompt.clone(),
             opts,
+            shared,
             phase,
             session: None,
             ui_rx: None,
@@ -1226,7 +1302,7 @@ unsafe extern "system" fn main_wnd_proc(
                 st.render();
             }
             let cursor = match hit {
-                Hit::Mic | Hit::Action | Hit::Close | Hit::Retry => win32::IDC_HAND,
+                Hit::Panel | Hit::Mic | Hit::Action | Hit::Close | Hit::Retry => win32::IDC_HAND,
                 _ => win32::IDC_ARROW,
             };
             win32::SetCursor(win32::LoadCursorW(ptr::null_mut(), cursor));
@@ -1249,6 +1325,9 @@ unsafe extern "system" fn main_wnd_proc(
                 }
                 Hit::Action => {
                     st.on_action_button();
+                }
+                Hit::Panel => {
+                    st.on_open_panel();
                 }
                 Hit::Mic => {
                     st.on_toggle_mic();
@@ -1274,6 +1353,10 @@ unsafe extern "system" fn main_wnd_proc(
                 st.dragging = false;
                 win32::ReleaseCapture();
             }
+            return 0;
+        }
+        win32::WM_RBUTTONUP => {
+            st.on_open_panel();
             return 0;
         }
         win32::WM_LBUTTONDBLCLK => {

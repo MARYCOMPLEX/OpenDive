@@ -345,6 +345,62 @@ pub fn draw_mic_icon(
     }
 }
 
+pub fn draw_sliders_icon(
+    buf: &mut [u32],
+    w: usize,
+    h: usize,
+    cx: f32,
+    cy: f32,
+    s: f32,
+    col: (u8, u8, u8),
+) {
+    let hw = 6.2 * s;
+    let lw = 1.35 * s;
+    let dy = 3.8 * s;
+    // Three horizontal slider tracks with staggered knob dots
+    draw_segment_aa(buf, w, h, cx - hw, cy - dy, cx + hw, cy - dy, lw, col);
+    draw_circle_aa(
+        buf,
+        w,
+        h,
+        cx - 2.2 * s,
+        cy - dy,
+        1.9 * s,
+        col.0,
+        col.1,
+        col.2,
+        1.0,
+    );
+
+    draw_segment_aa(buf, w, h, cx - hw, cy, cx + hw, cy, lw, col);
+    draw_circle_aa(
+        buf,
+        w,
+        h,
+        cx + 2.4 * s,
+        cy,
+        1.9 * s,
+        col.0,
+        col.1,
+        col.2,
+        1.0,
+    );
+
+    draw_segment_aa(buf, w, h, cx - hw, cy + dy, cx + hw, cy + dy, lw, col);
+    draw_circle_aa(
+        buf,
+        w,
+        h,
+        cx - 1.2 * s,
+        cy + dy,
+        1.9 * s,
+        col.0,
+        col.1,
+        col.2,
+        1.0,
+    );
+}
+
 pub fn draw_wifi_alert_icon(buf: &mut [u32], w: usize, h: usize, cx: f32, cy: f32, s: f32) {
     let base_y = cy + 5.8 * s;
     let col = (107, 114, 128);

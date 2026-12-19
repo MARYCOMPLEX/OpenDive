@@ -14,9 +14,16 @@
 
 ## 核心特性
 
+- **内置本地 Web 管理面板（CPA 风格多账号池）**
+  - 启动浮窗时自动在 `http://127.0.0.1:17891` 启动纯 Rust 内嵌管理面板（零外部依赖、仅限本机回环访问、前端绝不回显明文 Token）。
+  - **CPA 订阅无缝导入**：支持拖拽/多选上传 `codex-*.json` 与 `auth.json`、直接粘贴单个/数组/NDJSON，以及一键扫描本机 `~/.codex/auth.json`、`~/.cli-proxy-api/` 或自定义目录（自动过滤非 Codex 通道）。
+  - **实时订阅额度查询**：调用 `chatgpt.com/backend-api/wham/usage` 直观展示每个账号的 **5 小时 / 7 天额度使用率进度条与重置倒计时**。
+  - **自动 OAuth 续期与故障切换**：支持 `refresh_token` 轮换续期，以及 `failover`（默认优先，遇 429 限流冷却 15 分钟并自动切下一个账号）、`round_robin`（轮询）、`pinned`（锁定主账号）三种调度策略。
+  - **热生效配置**：模型、推理强度、帧率、代理覆盖、默认开麦开关均可在面板中实时调整并持久化到 `%APPDATA%\OpenDive\`。
 - **极简置顶胶囊浮窗（截屏隐身）**
   - 纯 Rust 2D SDF 预乘 ARGB 抗锯齿渲染（`UpdateLayeredWindow`），无重型 WebView/Electron 运行时开销。
   - 原生 Win32 无边框 `EDIT` 输入框，完整支持中英文输入法（IME）、粘贴、回车启动及运行中实时文字纠偏（`input.text.append`）。
+  - 点击浮窗右侧**滑块设置图标**（或右键浮窗）一键在浏览器打开本地管理面板。
   - 自动开启 `WDA_EXCLUDEFROMCAPTURE`，浮窗自身不会出现在推流画面中，避免模型误点浮窗。
   - 实时显示 AI 语音/文字反馈（`ink` / `label` / `confirm`）、连接 RTT 延迟与错误原因，一键 `Retry`，双击底部状态栏直接打开本地诊断日志。
 - **高可靠 `rustls` HTTP/2 信令**
@@ -44,10 +51,11 @@ OpenDive/
 └── src/
     ├── main.rs                # CLI 参数解析与 GUI / Headless 入口
     ├── core/
-    │   ├── auth.rs            # ~/.codex/auth.json 加载与 JWT 解析
+    │   ├── accounts.rs        # CPA/Codex 多账号池、JSON 导入、OAuth 续期、实时额度检测与故障切换
+    │   ├── auth.rs            # ~/.codex/auth.json 加载与 JWT Claims 解析
     │   ├── logx.rs            # 自动脱敏（Bearer Redaction）的 UTF-8 日志器
     │   ├── proxy.rs           # 环境变量与 Windows WinINet 注册表代理探测
-    │   └── session.rs         # 异步会话编排（WebRTC / 音视频 / 指令执行线程）
+    │   └── session.rs         # 异步会话编排（WebRTC / 音视频 / 指令执行线程 / 429 自动切换）
     ├── net/
     │   ├── rtc.rs             # 官方 SkydiveRTC.dll 安全封装（自动定位 Appx 包）
     │   └── signaling.rs       # rustls HTTP/2 信令客户端与快速故障切换
@@ -60,9 +68,12 @@ OpenDive/
     │   └── executor.rs        # 完整桌面键鼠/滚动/文本/注释执行引擎
     ├── platform/
     │   └── win32.rs           # 零冗余 Win32 FFI 声明
-    └── ui/
-        ├── mod.rs             # 置顶浮窗生命周期、拖拽、IME 子类化与事件循环
-        └── render.rs          # 纯 Rust 2D SDF 光栅化与 GDI 亮度蒙版文字渲染
+    ├── ui/
+    │   ├── mod.rs             # 置顶浮窗生命周期、拖拽、IME 子类化、面板入口与事件循环
+    │   └── render.rs          # 纯 Rust 2D SDF 光栅化与 GDI 亮度蒙版文字渲染
+    └── web/
+        ├── mod.rs             # 零依赖 127.0.0.1 HTTP/1.1 管理后端（Host/Origin 防重绑定校验）
+        └── panel.html         # 内嵌单页 Web 管理面板（亮暗自适应、CPA 导入、额度进度条）
 ```
 
 ---
@@ -107,6 +118,7 @@ cargo build --release
 | 输入任务后按 **Enter** 或点击深色圆形按钮 | 启动实时屏幕 + 语音会话 |
 | 会话运行中继续输入文字并按 **Enter** | 发送实时纠偏指令（`input.text.append`） |
 | 点击麦克风按钮 | 随时切换开麦 / 静音（实时音量脉冲反馈） |
+| 点击滑块图标或右键浮窗 | 在浏览器打开内置本地 Web 管理面板（`127.0.0.1:17891`） |
 | 按 **Esc** | 清空输入框；输入框为空时停止当前会话 |
 | 拖动胶囊空白区域 | 自由移动置顶浮窗位置 |
 | 点击 `Retry` 按钮 | 使用原任务重试连接 |
@@ -122,6 +134,9 @@ cargo build --release
 常用参数：
 
 ```text
+--panel                    启动时自动在浏览器打开内置 Web 管理面板
+--panel-only               仅运行本地 Web 管理面板（不启动浮窗）
+--panel-port <PORT>        指定管理面板本机端口（默认: 17891）
 --headless                 无浮窗模式运行并在结束时输出 JSON 统计摘要
 --prompt <TEXT>            初始任务指令
 --model <MODEL>            模型名称（默认: sd-fast）

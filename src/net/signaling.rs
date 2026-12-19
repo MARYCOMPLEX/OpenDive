@@ -1,4 +1,5 @@
 //! Robust HTTP/2 rustls signaling client (bypasses official Skydive.exe's Schannel/libcurl 8.9.1 bug).
+//! Also exports shared IPv4/proxy resilient HTTP helpers for OAuth refresh and quota checks.
 
 use crate::core::{auth::CodexAuth, logx, proxy};
 use serde_json::{json, Value};
@@ -13,7 +14,74 @@ pub struct SignalingAnswer {
     pub session_id: Option<String>,
 }
 
-fn build_http_client(
+#[derive(Clone, Debug)]
+pub enum SignalingError {
+    AuthExpired(String),
+    RateLimited(String),
+    Other(String),
+}
+
+impl SignalingError {
+    pub fn message(&self) -> &str {
+        match self {
+            Self::AuthExpired(s) | Self::RateLimited(s) | Self::Other(s) => s,
+        }
+    }
+}
+
+pub type RoutePlan = (&'static str, Option<String>, f32, u64, bool);
+
+pub fn build_route_plan(proxy_override: Option<&str>) -> Vec<RoutePlan> {
+    if let Some(ov) = proxy_override.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        if ov.eq_ignore_ascii_case("direct") || ov.eq_ignore_ascii_case("none") {
+            return vec![
+                ("override:direct-v4", None, 4.0, 10, false),
+                ("override:direct-v4-h1", None, 5.0, 15, true),
+            ];
+        }
+        let url = if ov.contains("://") {
+            ov.to_string()
+        } else {
+            format!("http://{}", ov)
+        };
+        return vec![
+            ("override:proxy", Some(url.clone()), 4.0, 12, false),
+            ("override:proxy-h1", Some(url), 5.0, 15, true),
+            ("direct-v4-fallback", None, 4.0, 10, false),
+        ];
+    }
+
+    let detected = proxy::detect_proxy();
+    if let Some(px) = &detected {
+        let live = proxy_is_reachable(&px.url);
+        logx::info(
+            "HTTP",
+            &format!(
+                "Detected proxy {} ({}, tcp_reachable={})",
+                px.url, px.source, live
+            ),
+        );
+        if live {
+            return vec![
+                ("direct-v4", None, 3.5, 9, false),
+                (px.source, Some(px.url.clone()), 4.0, 12, false),
+                ("proxy-h1-fallback", Some(px.url.clone()), 5.0, 15, true),
+            ];
+        }
+        return vec![
+            ("direct-v4", None, 4.0, 10, false),
+            ("direct-v4-h1", None, 5.0, 15, true),
+        ];
+    }
+
+    vec![
+        ("direct-v4-1", None, 4.0, 10, false),
+        ("direct-v4-2", None, 5.0, 12, false),
+        ("direct-v4-h1", None, 5.0, 15, true),
+    ]
+}
+
+pub fn build_http_client(
     proxy_url: Option<&str>,
     connect_secs: f32,
     total_secs: u64,
@@ -43,7 +111,7 @@ fn build_http_client(
         .map_err(|e| format!("Failed building rustls HTTP client: {}", e))
 }
 
-fn proxy_is_reachable(proxy_url: &str) -> bool {
+pub fn proxy_is_reachable(proxy_url: &str) -> bool {
     let stripped = proxy_url
         .split("://")
         .nth(1)
@@ -60,7 +128,7 @@ fn proxy_is_reachable(proxy_url: &str) -> bool {
     false
 }
 
-fn format_error_chain(err: &dyn Error) -> String {
+pub fn format_error_chain(err: &dyn Error) -> String {
     let mut parts = vec![err.to_string()];
     let mut cur = err.source();
     while let Some(src) = cur {
@@ -131,36 +199,10 @@ pub async fn exchange_offer(
     offer_sdp: &str,
     model: &str,
     reasoning: &str,
-) -> Result<SignalingAnswer, String> {
+    proxy_override: Option<&str>,
+) -> Result<SignalingAnswer, SignalingError> {
     let payload = build_bootstrap_payload(prompt, offer_sdp, model, reasoning);
-    let detected = proxy::detect_proxy();
-
-    // Build resilient route list with fast failover (3.5s connect timeout on attempt 1)
-    // and automatic HTTP/1.1 fallback on attempt 3 in case an upstream proxy stalls HTTP/2.
-    let mut routes: Vec<(&str, Option<String>, f32, u64, bool)> = Vec::new();
-    if let Some(px) = &detected {
-        let live = proxy_is_reachable(&px.url);
-        logx::info(
-            "HTTP",
-            &format!(
-                "Detected proxy {} ({}, tcp_reachable={})",
-                px.url, px.source, live
-            ),
-        );
-        if live {
-            routes.push(("direct-v4", None, 3.5, 9, false));
-            routes.push((px.source, Some(px.url.clone()), 4.0, 12, false));
-            routes.push(("proxy-h1-fallback", Some(px.url.clone()), 5.0, 15, true));
-        } else {
-            routes.push(("direct-v4", None, 4.0, 10, false));
-            routes.push(("direct-v4-h1", None, 5.0, 15, true));
-        }
-    } else {
-        logx::info("HTTP", "No proxy configured, using direct/TUN IPv4 route");
-        routes.push(("direct-v4-1", None, 4.0, 10, false));
-        routes.push(("direct-v4-2", None, 5.0, 12, false));
-        routes.push(("direct-v4-h1", None, 5.0, 15, true));
-    }
+    let routes = build_route_plan(proxy_override);
 
     let t0 = Instant::now();
     let mut last_err = String::new();
@@ -194,13 +236,18 @@ pub async fn exchange_offer(
                 let ver = format!("{:?}", resp.version());
                 let body = resp.text().await.unwrap_or_default();
                 if status.is_success() {
-                    let parsed: Value = serde_json::from_str(&body)
-                        .map_err(|e| format!("Invalid signaling JSON response: {}", e))?;
+                    let parsed: Value = serde_json::from_str(&body).map_err(|e| {
+                        SignalingError::Other(format!("Invalid signaling JSON response: {}", e))
+                    })?;
                     let sdp = parsed
                         .get("transport")
                         .and_then(|t| t.get("sdp"))
                         .and_then(|s| s.as_str())
-                        .ok_or_else(|| "Signaling response missing transport.sdp".to_string())?
+                        .ok_or_else(|| {
+                            SignalingError::Other(
+                                "Signaling response missing transport.sdp".to_string(),
+                            )
+                        })?
                         .to_string();
                     let session_id = parsed
                         .get("session")
@@ -227,13 +274,23 @@ pub async fn exchange_offer(
                     "HTTP",
                     &format!("Attempt {} ({}) HTTP {}: {}", idx + 1, label, code, detail),
                 );
-                // Don't retry auth/client errors
-                if matches!(code, 400 | 401 | 403 | 404 | 422) {
-                    return Err(match code {
-                        401 => format!("Auth expired (HTTP 401): {}", detail),
+                if code == 401 {
+                    return Err(SignalingError::AuthExpired(format!(
+                        "Auth expired (HTTP 401): {}",
+                        detail
+                    )));
+                }
+                if code == 429 {
+                    return Err(SignalingError::RateLimited(format!(
+                        "Rate limited (HTTP 429): {}",
+                        detail
+                    )));
+                }
+                if matches!(code, 400 | 403 | 404 | 422) {
+                    return Err(SignalingError::Other(match code {
                         403 => format!("Access denied (HTTP 403): {}", detail),
                         _ => format!("HTTP {}: {}", code, detail),
-                    });
+                    }));
                 }
                 last_err = format!("HTTP {}: {}", code, detail);
             }
@@ -249,16 +306,22 @@ pub async fn exchange_offer(
         tokio::time::sleep(Duration::from_millis(250 * (idx as u64 + 1))).await;
     }
 
-    Err(last_err)
+    Err(SignalingError::Other(last_err))
 }
 
-fn extract_error_message(body: &str) -> String {
+pub fn extract_error_message(body: &str) -> String {
     if let Ok(v) = serde_json::from_str::<Value>(body) {
         if let Some(m) = v
             .get("error")
             .and_then(|e| e.get("message"))
             .and_then(|m| m.as_str())
         {
+            return m.to_string();
+        }
+        if let Some(m) = v.get("error_description").and_then(|m| m.as_str()) {
+            return m.to_string();
+        }
+        if let Some(m) = v.get("detail").and_then(|m| m.as_str()) {
             return m.to_string();
         }
     }
