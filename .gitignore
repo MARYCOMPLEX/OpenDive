@@ -1,0 +1,6 @@
+/target
+*.log
+*.png
+*_proof.json
+.DS_Store
+Thumbs.db
