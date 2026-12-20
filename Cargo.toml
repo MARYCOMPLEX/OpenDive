@@ -5,7 +5,7 @@ edition = "2021"
 license = "MIT"
 repository = "https://github.com/MARYCOMPLEX/OpenDive"
 homepage = "https://github.com/MARYCOMPLEX/OpenDive"
-description = "OpenDive — High-performance Rust Windows alternative client for OpenAI Skydive using the Codex account system"
+description = "OpenDive — High-performance Rust Windows alternative client for OpenAI Skydive with a CPA-compatible Codex multi-account pool (batch import, 5h/7d live quota, auto OAuth refresh, failover/round-robin rotation & local Web panel)"
 keywords = ["openai", "codex", "opendive", "webrtc", "computer-use"]
 categories = ["gui", "multimedia", "os::windows-apis"]
 

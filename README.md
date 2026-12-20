@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Linux DO](https://img.shields.io/badge/Community-Linux%20DO-2563EB.svg)](https://linux.do/)
 
-**OpenDive**（二进制名 `opendive.exe`）是一款用纯 Rust 编写的高性能 **Windows 桌面**替代客户端，面向 OpenAI Skydive 实时屏幕视觉与语音计算机操控（Computer-Use）协议。内置 CPA 兼容多账号池与本地 Web 管理面板，可直接复用本地 **Codex 账号体系**（`~/.codex/auth.json`）或批量导入 **CLIProxyAPI（CPA）** 凭证，编译后单文件体积约 **4 MB**。
+**OpenDive**（二进制名 `opendive.exe`）是一款用纯 Rust 编写的高性能 **Windows 桌面**替代客户端，面向 OpenAI Skydive 实时屏幕视觉与语音计算机操控（Computer-Use）协议。内置 **CPA 兼容多账号池**（支持批量导入、同邮箱多工作空间隔离、5h/7d 实时额度监控、OAuth 自动续期与 `failover` / `round_robin` 自动切换）与本地 Web 管理面板，可直接复用本地 **Codex 账号体系**（`~/.codex/auth.json`）或导入 **CLIProxyAPI（CPA）** 凭证，编译后单文件体积约 **4 MB**。
 
 > **平台支持说明（Platform Support）**  
 > **OpenDive 目前仅支持 Windows（Windows 10 / 11 x64）平台**，暂不支持 macOS 与 Linux 客户端。原因在于桌面采集、键鼠输入执行、置顶悬浮窗渲染直接基于原生 Win32 API（GDI / `PrintWindow` / `WaveIn` / `SendInput` / `UpdateLayeredWindow`），且 WebRTC 媒体层依赖 Windows 版 `SkydiveRTC.dll`。核心 Rust 协议模块（多账号池、信令层、`computer.commands` 聚合器与本地 Web 面板）已保持平台解耦设计，便于未来扩展跨平台后端。
