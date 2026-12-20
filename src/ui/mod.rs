@@ -953,7 +953,7 @@ pub fn run_floating_ui(opts: UiOptions, shared: Arc<SharedAppState>) -> i32 {
         let win_x = ((scr_w - win_w) / 2).max(20);
         let win_y = (36.0 * scale).round() as i32;
 
-        let class_name = win32::wide("SkydiveRsFloatingPill");
+        let class_name = win32::wide("OpenDiveFloatingPill");
         let wc = win32::WNDCLASSEXW {
             cbSize: std::mem::size_of::<win32::WNDCLASSEXW>() as u32,
             style: win32::CS_DBLCLKS,
@@ -970,7 +970,7 @@ pub fn run_floating_ui(opts: UiOptions, shared: Arc<SharedAppState>) -> i32 {
         };
         win32::RegisterClassExW(&wc);
 
-        let title = win32::wide("Skydive RS");
+        let title = win32::wide("OpenDive");
         let hwnd = win32::CreateWindowExW(
             win32::WS_EX_TOPMOST | win32::WS_EX_LAYERED | win32::WS_EX_TOOLWINDOW,
             class_name.as_ptr(),

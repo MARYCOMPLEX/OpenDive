@@ -1,11 +1,12 @@
 # OpenDive
 
+[![GitHub](https://img.shields.io/badge/GitHub-MARYCOMPLEX%2FOpenDive-181717.svg?logo=github)](https://github.com/MARYCOMPLEX/OpenDive)
 [![Rust](https://img.shields.io/badge/Rust-2021-orange.svg)](https://www.rust-lang.org/)
 [![Platform: Windows x64 only](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64%20Only-0078D6.svg)](https://www.microsoft.com/windows)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Linux DO](https://img.shields.io/badge/Community-Linux%20DO-2563EB.svg)](https://linux.do/)
 
-**OpenDive**（二进制名 `skydive-rs`）是一款用纯 Rust 编写的高性能 **Windows 桌面**替代客户端，面向 OpenAI Skydive 实时屏幕视觉与语音计算机操控（Computer-Use）协议。内置 CPA 兼容多账号池与本地 Web 管理面板，可直接复用本地 **Codex 账号体系**（`~/.codex/auth.json`）或批量导入 **CLIProxyAPI（CPA）** 凭证，编译后单文件体积约 **4 MB**。
+**OpenDive**（二进制名 `opendive.exe`）是一款用纯 Rust 编写的高性能 **Windows 桌面**替代客户端，面向 OpenAI Skydive 实时屏幕视觉与语音计算机操控（Computer-Use）协议。内置 CPA 兼容多账号池与本地 Web 管理面板，可直接复用本地 **Codex 账号体系**（`~/.codex/auth.json`）或批量导入 **CLIProxyAPI（CPA）** 凭证，编译后单文件体积约 **4 MB**。
 
 > **平台支持说明（Platform Support）**  
 > **OpenDive 目前仅支持 Windows（Windows 10 / 11 x64）平台**，暂不支持 macOS 与 Linux 客户端。原因在于桌面采集、键鼠输入执行、置顶悬浮窗渲染直接基于原生 Win32 API（GDI / `PrintWindow` / `WaveIn` / `SendInput` / `UpdateLayeredWindow`），且 WebRTC 媒体层依赖 Windows 版 `SkydiveRTC.dll`。核心 Rust 协议模块（多账号池、信令层、`computer.commands` 聚合器与本地 Web 面板）已保持平台解耦设计，便于未来扩展跨平台后端。
@@ -46,9 +47,9 @@ OpenDive 内置了单文件自包含的本地 Web 管理面板，默认地址为
 
 - **浮窗入口**：点击置顶胶囊浮窗右侧的**滑块设置图标**，或在浮窗空白区域**单击鼠标右键**，即可自动拉起默认浏览器打开面板。
 - **命令行入口**：
-  - `skydive-rs.exe --panel`：启动浮窗的同时自动在浏览器打开管理面板。
-  - `skydive-rs.exe --panel-only`：仅运行本地 Web 管理面板（不启动浮窗），可配合 `--panel` 自动打开浏览器。
-  - `skydive-rs.exe --panel-port <PORT>`：自定义本机监听端口（默认 `17891`；若端口被占用则自动回退到可用回环端口）。
+  - `opendive.exe --panel`：启动浮窗的同时自动在浏览器打开管理面板。
+  - `opendive.exe --panel-only`：仅运行本地 Web 管理面板（不启动浮窗），可配合 `--panel` 自动打开浏览器。
+  - `opendive.exe --panel-port <PORT>`：自定义本机监听端口（默认 `17891`；若端口被占用则自动回退到可用回环端口）。
 
 ### 1. 支持的导入来源与凭证格式（Import Sources & Formats）
 
@@ -99,7 +100,7 @@ OpenDive 内置了单文件自包含的本地 Web 管理面板，默认地址为
 ## 目录结构
 
 ```text
-OpenDive/
+opendive/
 ├── Cargo.toml
 ├── LICENSE
 ├── README.md
@@ -169,7 +170,7 @@ cargo test
 cargo build --release
 ```
 
-编译产物位于 `target\release\skydive-rs.exe`。
+编译产物位于 `target\release\opendive.exe`。
 
 ---
 
@@ -177,7 +178,7 @@ cargo build --release
 
 ### 1. 浮窗交互模式（默认）
 
-直接双击运行 `target\release\skydive-rs.exe`：
+直接双击运行 `target\release\opendive.exe`：
 
 | 操作 | 功能 |
 | --- | --- |
@@ -188,17 +189,17 @@ cargo build --release
 | 按 **Esc** | 清空输入框；输入框为空时停止当前会话 |
 | 拖动胶囊空白区域 | 自由移动置顶浮窗位置 |
 | 点击 `Retry` 按钮 | 使用原任务重试连接 |
-| **双击底部状态栏** | 用记事本打开完整运行日志 `skydive-rs.log` |
+| **双击底部状态栏** | 用记事本打开完整运行日志 `opendive.log` |
 | 点击右上角 `×` | 停止会话并退出程序 |
 
 ### 2. 独立管理面板与无头命令行模式（Panel-Only & Headless CLI）
 
 ```powershell
 # 仅启动本地 Web 管理面板并在浏览器打开（不启动浮窗）
-.\target\release\skydive-rs.exe --panel-only --panel --panel-port 17891
+.\target\release\opendive.exe --panel-only --panel --panel-port 17891
 
 # 无头自动化执行任务
-.\target\release\skydive-rs.exe --headless --prompt "打开记事本并输入 Hello" --timeout 30
+.\target\release\opendive.exe --headless --prompt "打开记事本并输入 Hello" --timeout 30
 ```
 
 常用参数：
@@ -237,7 +238,7 @@ cargo build --release
 
 ```powershell
 # 命令行开启 Debug 录制
-.\target\release\skydive-rs.exe --debug --debug-dir D:\opendive_recordings
+.\target\release\opendive.exe --debug --debug-dir D:\opendive_recordings
 
 # 使用 FFmpeg 将录制结果无损封装为可直接播放的 MP4（含音轨）
 ffmpeg -r 8 -i video.h264 -i audio.wav -c:v copy -c:a aac -shortest session.mp4
@@ -252,7 +253,7 @@ ffmpeg -r 8 -i video.h264 -i audio.wav -c:v copy -c:a aac -shortest session.mp4
 python scripts\e2e_workbench.py
 
 # 终端 2：运行 OpenDive 自动完成校验
-.\target\release\skydive-rs.exe --headless --no-mic `
+.\target\release\opendive.exe --headless --no-mic `
   --window-title "Skydive E2E Verification Workbench" `
   --proof-file scripts\skydive_e2e_proof.json `
   --timeout 55 `
@@ -266,7 +267,7 @@ python scripts\e2e_workbench.py
 - **提示找不到 `SkydiveRTC.dll`**：请确认已安装 OpenAI Codex 桌面版，或设置环境变量 `SKYDIVE_RTC_DIR` 指向包含 `SkydiveRTC.dll` 的目录。
 - **提示找不到 `ffmpeg.exe`**：安装 FFmpeg（如 `winget install Gyan.FFmpeg`）并确保其在 `PATH` 中，或设置 `FFMPEG_PATH`。
 - **提示认证失败（HTTP 401）或限流（HTTP 429）**：可在本地 Web 管理面板中点击对应账号的**刷新 Token**、开启自动续期，或导入多个 Codex / CPA 账号并启用 `failover` / `round_robin` 自动切换；若账号缺少有效 `refresh_token`，请重新登录 Codex 客户端或重新导出 CPA 凭证。
-- **查看详细网络与指令日志**：直接双击浮窗底部状态栏、在管理面板底部展开「本地脱敏诊断日志」，或查看可执行文件同目录的 `skydive-rs.log`（所有 `Bearer` 令牌已自动脱敏）。
+- **查看详细网络与指令日志**：直接双击浮窗底部状态栏、在管理面板底部展开「本地脱敏诊断日志」，或查看可执行文件同目录的 `opendive.log`（所有 `Bearer` 令牌已自动脱敏）。
 
 ---
 

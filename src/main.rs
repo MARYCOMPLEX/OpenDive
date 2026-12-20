@@ -1,4 +1,4 @@
-//! OpenDive (`skydive-rs`): High-performance Rust Windows alternative client for OpenAI Skydive.
+//! OpenDive (`opendive`): High-performance Rust Windows alternative client for OpenAI Skydive.
 //!
 //! Architecture:
 //! - `core/`     : CPA/Codex multi-account pool, OAuth refresh, live quota check, logging, proxy detection, session orchestrator
@@ -155,10 +155,10 @@ fn parse_args() -> CliArgs {
 
 fn print_help() {
     println!(
-        "OpenDive (skydive-rs) — Fast Rust alternative client for OpenAI Skydive (CPA / Codex pool)\n\
+        "OpenDive — Fast Rust alternative client for OpenAI Skydive (CPA / Codex pool)\n\
          \n\
          USAGE:\n\
-           skydive-rs.exe [OPTIONS]\n\
+           opendive.exe [OPTIONS]\n\
          \n\
          OPTIONS:\n\
            --panel                    Open local Web Management Panel in browser on launch\n\
