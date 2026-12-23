@@ -6,253 +6,257 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Linux DO](https://img.shields.io/badge/Community-Linux%20DO-2563EB.svg)](https://linux.do/)
 
-**OpenDive**（二进制名 `opendive.exe`）是一款用纯 Rust 编写的高性能 **Windows 桌面**替代客户端，面向 OpenAI Skydive 实时屏幕视觉与语音计算机操控（Computer-Use）协议。内置 **CPA 兼容多账号池**（支持批量导入、同邮箱多工作空间隔离、5h/7d 实时额度监控、OAuth 自动续期与 `failover` / `round_robin` 自动切换）与本地 Web 管理面板，可直接复用本地 **Codex 账号体系**（`~/.codex/auth.json`）或导入 **CLIProxyAPI（CPA）** 凭证，编译后单文件体积约 **4 MB**。
+**English** | [简体中文](README.zh-CN.md)
 
-> **平台支持说明（Platform Support）**  
-> **OpenDive 目前仅支持 Windows（Windows 10 / 11 x64）平台**，暂不支持 macOS 与 Linux 客户端。原因在于桌面采集、键鼠输入执行、置顶悬浮窗渲染直接基于原生 Win32 API（GDI / `PrintWindow` / `WaveIn` / `SendInput` / `UpdateLayeredWindow`），且 WebRTC 媒体层依赖 Windows 版 `SkydiveRTC.dll`。核心 Rust 协议模块（多账号池、信令层、`computer.commands` 聚合器与本地 Web 面板）已保持平台解耦设计，便于未来扩展跨平台后端。
+**OpenDive** (binary: `opendive.exe`) is a high-performance **Windows desktop** alternative client written in pure Rust for the OpenAI Skydive real-time screen-vision and voice computer-use protocol. It ships with a built-in **CPA-compatible multi-account pool** (batch import, multi-workspace isolation per email, live 5h/7d quota monitoring, automatic OAuth token refresh, and `failover` / `round_robin` rotation) and a local Web management panel. It reuses your local **Codex account** (`~/.codex/auth.json`) or imports **CLIProxyAPI (CPA)** credentials, compiling down to a single ~**4 MB** executable.
 
-> **为什么需要 OpenDive？**  
-> 官方 Windows 版 `Skydive.exe` 存在若干已知网络层问题（启动时剥离代理环境变量、底层 `FoundationNetworking` + Windows Schannel 忽略系统代理并容易在代理/TUN 环境下触发 TLS 重协商失败、无重试且吞掉全部报错仅显示 `Couldn't connect to Skydive`、无本地诊断日志）。OpenDive 使用 `rustls` + `HTTP/2` 重写了信令层与全套交互客户端，让 Codex 可用的网络环境同样能够稳定、低延迟地连接并运行 Skydive。
+> **Platform Support**  
+> **OpenDive currently supports Windows (Windows 10 / 11 x64) only.** macOS and Linux clients are not supported yet, because desktop capture, mouse/keyboard injection, and always-on-top floating pill rendering rely directly on native Win32 APIs (GDI / `PrintWindow` / `WaveIn` / `SendInput` / `UpdateLayeredWindow`), and the WebRTC media layer depends on the Windows `SkydiveRTC.dll`. Core Rust modules (multi-account pool, signaling, `computer.commands` aggregator, and local Web panel) are kept platform-decoupled for future cross-platform backends.
 
----
-
-## 核心特性
-
-- **内置本地 Web 管理面板（CPA 兼容多账号池 · 额度监控 · 自动轮换）**
-  - 纯 Rust 零依赖内嵌服务，默认监听 `http://127.0.0.1:17891`（端口占用时自动回退可用回环端口），支持浮窗一键直达或 `--panel-only` 独立启动。
-  - 支持 CPA（`CLIProxyAPI`）平铺 `codex-*.json`、官方 Codex CLI `~/.codex/auth.json`、`agent_identity` 嵌套格式、JSON 数组 / NDJSON 粘贴、多文件拖拽上传及一键扫描本机凭证目录。
-  - 按 `account_id` 实现同邮箱多工作空间隔离，支持实时查询 **5 小时 / 7 天** Codex 订阅额度、自动 OAuth 续期（含 `refresh_token` 轮换）以及 `failover` / `round_robin` / `pinned` 三种多账号调度策略。
-- **极简置顶胶囊浮窗（截屏隐身）**
-  - 纯 Rust 2D SDF 预乘 ARGB 抗锯齿渲染（`UpdateLayeredWindow`），无重型 WebView / Electron 运行时开销。
-  - 原生 Win32 无边框 `EDIT` 输入框，完整支持中英文输入法（IME）、粘贴、回车启动及运行中实时文字纠偏（`input.text.append`）。
-  - 点击浮窗右侧**滑块设置图标**（或右键浮窗）一键在浏览器打开本地管理面板。
-  - 自动开启 `WDA_EXCLUDEFROMCAPTURE`，浮窗自身不会出现在推流画面中，避免模型误点浮窗。
-  - 实时显示 AI 语音/文字反馈（`ink` / `label` / `confirm`）、连接 RTT 延迟与错误原因，一键 `Retry`，双击底部状态栏直接打开本地诊断日志。
-- **高可靠 `rustls` HTTP/2 信令**
-  - 自动读取 `HTTPS_PROXY` / `ALL_PROXY` / `HTTP_PROXY` 及 Windows WinINet 系统代理注册表，并可在面板中配置代理覆盖或 `direct` 强制直连。
-  - 直连强制 IPv4 绑定避免 Fake-IP TUN / IPv6 黑洞卡顿；支持本地代理 150 ms TCP 探测、3.5 s 快速故障切换与 HTTP/1.1 回退。
-  - 完整输出 `Error::source()` 错误链（自动对 `Bearer` 令牌脱敏）。
-- **低延迟实时音视频流**
-  - **视频**：原生 Win32 GDI 桌面采集（及用于自动化测试的 `PrintWindow` 窗口采集）→ 常驻 `ffmpeg` H.264 Baseline 零延迟编码 → `SkydiveRTC.dll`，完整响应 RTCP PLI 与 `inspect` 关键帧请求。
-  - **语音**：Win32 `WaveIn` 48 kHz 单声道 16-bit PCM 采集，严格采用 `8 × 960` 采样（20 ms）FIFO 环形队列，精确对齐 `skydive_rtc_audio_v2` 的 `int16` 采样计数 ABI，支持随时开麦/静音与实时音量脉冲动画。
-- **完整 `computer.commands` 执行引擎**
-  - 流式 `begin` / `delta` / `ready` / `cancelled` 指令聚合器与 NTP 毫秒时间戳闭环回传（`computer.command.results`）。
-  - 支持 `move`、`click`、`double_click`、`right_click`、`middle_click`、`drag`、`scroll`、`text`（完整 UTF-16 Unicode 含中文）、`press`、`hotkey`、`hold`、`release`、`sleep`、`wait`、`inspect`、`confirm`、`stop` / `hangup` / `task.finish`、`ink` / `label` 等全套协议指令。
+> **Why OpenDive?**  
+> The official Windows `Skydive.exe` has several known networking issues: it strips proxy environment variables on startup, its `FoundationNetworking` + Windows Schannel stack ignores system proxies and frequently fails TLS renegotiation under proxy/TUN setups, it has no retry logic and swallows errors behind a generic `Couldn't connect to Skydive` message, and it writes no local diagnostic logs. OpenDive rewrites the signaling layer and interactive client on top of `rustls` + `HTTP/2`, so Skydive runs reliably with low latency in any network environment where Codex works.
 
 ---
 
-## 多账号池、额度监控与自动轮换（Local Web Panel & Multi-Account Pool）
+## Key Features
 
-OpenDive 内置了单文件自包含的本地 Web 管理面板，默认地址为 `http://127.0.0.1:17891`。可通过以下任一方式打开或运行：
+- **Built-in Local Web Management Panel (CPA-Compatible Multi-Account Pool · Quota Monitoring · Auto-Rotation)**
+  - Pure Rust, zero-dependency embedded server listening on `http://127.0.0.1:17891` by default (falls back to an available loopback port if occupied). Launch it with one click from the floating pill or standalone via `--panel-only`.
+  - Supports CPA (`CLIProxyAPI`) flat `codex-*.json` files, official Codex CLI `~/.codex/auth.json`, nested `agent_identity` structures, JSON arrays / NDJSON paste, multi-file drag-and-drop upload, and one-click local credential scanning.
+  - Isolates multiple workspaces under the same email by `account_id`, queries live **5-hour / 7-day** Codex subscription quotas, handles automatic OAuth token refresh (with `refresh_token` rotation), and supports `failover` / `round_robin` / `pinned` routing modes.
+- **Minimal Always-on-Top Floating Pill (Capture-Excluded)**
+  - Pure Rust 2D SDF premultiplied-ARGB anti-aliased rendering (`UpdateLayeredWindow`) with no heavy WebView or Electron runtime.
+  - Native borderless Win32 `EDIT` input box with full IME support (CJK & Latin), paste, Enter-to-start, and live mid-session text steering (`input.text.append`).
+  - Click the **sliders settings icon** on the right side of the pill (or right-click the pill) to open the local management panel in your browser.
+  - Automatically sets `WDA_EXCLUDEFROMCAPTURE` so the floating pill is excluded from the video stream and the model will not accidentally click it.
+  - Displays real-time AI voice/text feedback (`ink` / `label` / `confirm`), connection RTT, and error details, with one-click `Retry` and double-click on the bottom status bar to open the local diagnostic log.
+- **Reliable `rustls` HTTP/2 Signaling**
+  - Automatically reads `HTTPS_PROXY` / `ALL_PROXY` / `HTTP_PROXY` and Windows WinINet system proxy registry settings, with panel overrides for a custom proxy or forced `direct` mode.
+  - Binds direct connections to IPv4 to avoid Fake-IP TUN / IPv6 blackhole stalls; features 150 ms local proxy TCP probing, 3.5 s fast failover, and HTTP/1.1 fallback.
+  - Preserves the full `Error::source()` chain with automatic `Bearer` token redaction.
+- **Low-Latency Real-Time Audio & Video**
+  - **Video**: Native Win32 GDI desktop capture (plus `PrintWindow` window capture for automated testing) → persistent `ffmpeg` zero-latency H.264 Baseline encoder → `SkydiveRTC.dll`, with full handling for RTCP PLI and `inspect` keyframe requests.
+  - **Audio**: Win32 `WaveIn` 48 kHz mono 16-bit PCM capture with a strict `8 × 960`-sample (20 ms) FIFO ring buffer matching the `skydive_rtc_audio_v2` `int16` sample-count ABI, toggleable mic/mute, and real-time level pulse animation.
+- **Complete `computer.commands` Execution Engine**
+  - Streaming `begin` / `delta` / `ready` / `cancelled` command aggregator with closed-loop NTP millisecond timestamps (`computer.command.results`).
+  - Supports the full command set: `move`, `click`, `double_click`, `right_click`, `middle_click`, `drag`, `scroll`, `text` (full UTF-16 Unicode including CJK), `press`, `hotkey`, `hold`, `release`, `sleep`, `wait`, `inspect`, `confirm`, `stop` / `hangup` / `task.finish`, and `ink` / `label`.
 
-- **浮窗入口**：点击置顶胶囊浮窗右侧的**滑块设置图标**，或在浮窗空白区域**单击鼠标右键**，即可自动拉起默认浏览器打开面板。
-- **命令行入口**：
-  - `opendive.exe --panel`：启动浮窗的同时自动在浏览器打开管理面板。
-  - `opendive.exe --panel-only`：仅运行本地 Web 管理面板（不启动浮窗），可配合 `--panel` 自动打开浏览器。
-  - `opendive.exe --panel-port <PORT>`：自定义本机监听端口（默认 `17891`；若端口被占用则自动回退到可用回环端口）。
+---
 
-### 1. 支持的导入来源与凭证格式（Import Sources & Formats）
+## Local Web Panel & Multi-Account Pool
 
-首次启动且本地账号池为空时，OpenDive 会静默检测并自动从 `~/.codex/auth.json` 初始化默认账号。此后可通过面板随时批量导入以下格式：
+OpenDive embeds a self-contained single-page Web management panel at `http://127.0.0.1:17891`. Open or launch it using any of the following methods:
 
-| 导入格式 / 来源 | 结构特征与说明 |
+- **From the Floating Pill**: Click the **sliders settings icon** on the right side of the pill, or **right-click** any blank area on the pill, to open the panel in your default browser.
+- **From the Command Line**:
+  - `opendive.exe --panel`: Starts the floating pill and automatically opens the panel in your browser.
+  - `opendive.exe --panel-only`: Runs only the local Web panel (no floating pill). Combine with `--panel` to auto-open the browser.
+  - `opendive.exe --panel-port <PORT>`: Sets a custom local port (default: `17891`; automatically falls back to a free loopback port if busy).
+
+### 1. Import Sources & Credential Formats
+
+On first launch, if the local account pool is empty, OpenDive silently checks `~/.codex/auth.json` and initializes the default account. Afterwards, you can batch-import credentials in any of the following formats from the panel:
+
+| Format / Source | Structure & Details |
 | --- | --- |
-| **CLIProxyAPI（CPA）平铺格式** | `codex-*.json`，包含 `type: "codex"`（及 `openai` / `chatgpt` / `skydive`）以及顶层 `access_token`、`refresh_token`、`account_id`、`email` 等字段 |
-| **官方 Codex CLI 嵌套格式** | `~/.codex/auth.json`，`tokens` 对象内嵌 `access_token`、`refresh_token`、`id_token`、`account_id` |
-| **CPA `agent_identity` 嵌套格式** | 包含 `agent_identity` 与 `tokens` 字段的嵌套结构 |
-| **批量集合格式** | JSON 数组（`[...]`）、包装对象（`{"accounts": [...]}` / `{"items": [...]}`）以及 **NDJSON**（每行一条独立 JSON） |
-| **多文件拖拽 / 多选上传** | 直接将多个 `.json` 凭证文件拖入面板上传区或点击多选导入，同时支持文本框直接粘贴 |
-| **一键本机扫描** | 一键扫描 `~/.codex/auth.json` 与 `~/.cli-proxy-api/*.json`，也支持在面板中输入自定义目录或单文件路径扫描（自动过滤非 Codex 通道如 `claude` / `gemini`） |
+| **CLIProxyAPI (CPA) flat format** | `codex-*.json` with `type: "codex"` (also accepts `openai` / `chatgpt` / `skydive`) and top-level `access_token`, `refresh_token`, `account_id`, `email`, etc. |
+| **Official Codex CLI nested format** | `~/.codex/auth.json` with `access_token`, `refresh_token`, `id_token`, and `account_id` nested under `tokens` |
+| **CPA `agent_identity` nested format** | Nested structure containing `agent_identity` and `tokens` objects |
+| **Batch collections** | JSON arrays (`[...]`), wrapper objects (`{"accounts": [...]}` / `{"items": [...]}`), and **NDJSON** (one JSON object per line) |
+| **Multi-file drag & drop / picker** | Drag multiple `.json` files onto the upload zone, select multiple files, or paste directly into the text box |
+| **One-click local scan** | Scans `~/.codex/auth.json` and `~/.cli-proxy-api/*.json`, or any custom directory/file path entered in the panel (automatically skips non-Codex providers such as `claude` / `gemini`) |
 
-### 2. 同邮箱多工作空间隔离（Multi-Workspace Isolation）
+### 2. Multi-Workspace Isolation
 
-- 账号池以 **`account_id`**（及 `chatgpt_account_id` / JWT Claims 中的账号 ID）作为主去重键：当同一邮箱对应多个不同的 Team / Workspace 账号时，只要各自的 `account_id` 不同，导入后会自动隔离为多条独立记录，互不覆盖。
-- 仅当新旧凭证任意一方缺少 `account_id` 时，才会回退按 `email`（忽略大小写）或相同的 `access_token` 进行合并更新。
+- The pool deduplicates primarily by **`account_id`** (plus `chatgpt_account_id` / JWT claim account IDs): when a single email belongs to multiple Teams or Workspaces with distinct `account_id` values, they are stored as separate entries without overwriting each other.
+- Only when either credential lacks an `account_id` does it fall back to matching by `email` (case-insensitive) or identical `access_token`.
 
-### 3. 实时 5 小时 / 7 天额度监控与 OAuth 自动续期
+### 3. Live 5h / 7d Quota Monitoring & Auto OAuth Refresh
 
-- **实时额度查询（`wham/usage`）**：支持在面板中对单个账号或一键对全部启用账号调用 `GET https://chatgpt.com/backend-api/wham/usage`，实时展示 **5 小时窗口（Primary）与 7 天窗口（Secondary）的使用率进度条、重置倒计时、套餐类型及是否触及限额（`limit_reached` / `allowed`）**。
-- **自动 OAuth Token 续期（支持 `refresh_token` 轮换）**：当开启自动续期且账号包含 `refresh_token` 时，客户端会通过 `https://auth.openai.com/oauth/token` 自动换取新的 `access_token`、轮换保存新 `refresh_token` 与 `id_token` 并刷新 JWT 过期时间：
-  - **会话前主动续期**：检测到待使用账号的 `access_token` 为空或已过期（距过期不足 30 秒）时先自动续期。
-  - **401 响应式续期**：在信令握手或额度查询返回 `HTTP 401` 时自动刷新凭证并立即重试一次。
+- **Live Quota Query (`wham/usage`)**: Query a single account or all enabled accounts via `GET https://chatgpt.com/backend-api/wham/usage` to display **5-hour (Primary) and 7-day (Secondary) utilization bars, reset countdowns, plan tier, and limit status (`limit_reached` / `allowed`)**.
+- **Automatic OAuth Token Refresh (with `refresh_token` Rotation)**: When auto-refresh is enabled and an account has a `refresh_token`, OpenDive exchanges it via `https://auth.openai.com/oauth/token` for a fresh `access_token`, persists the rotated `refresh_token` and `id_token`, and updates the JWT expiry timestamp:
+  - **Proactive pre-session refresh**: Refreshes automatically when `access_token` is empty or expires within 30 seconds.
+  - **Reactive HTTP 401 refresh**: Automatically refreshes and immediately retries once when signaling or quota queries return `HTTP 401`.
 
-### 4. 多账号路由与自动轮换策略（Routing & Rotation Modes）
+### 4. Routing & Rotation Modes
 
-可在管理面板的「会话与网络参数」中热切换以下三种调度模式（实时持久化到 `%APPDATA%\OpenDive\settings.json`，新会话立即生效）：
+Hot-switch between the following three modes under **Session & Network Settings** in the Web panel (persisted to `%APPDATA%\OpenDive\settings.json` and applied to new sessions immediately):
 
-| 策略模式 | 调度与故障切换行为 |
+| Mode | Routing & Failover Behavior |
 | --- | --- |
-| **`failover`（默认，故障切换）** | 优先使用当前设为默认的账号，其余健康启用账号按池内顺序作为备选。若某账号在信令阶段遭遇 **`HTTP 429` 限流**，会自动将其置入 **15 分钟冷却（Cooldown）** 并无缝切换至下一个健康账号；遭遇 **`HTTP 401`** 则先自动 OAuth 续期重试，若仍失败则继续故障切换。 |
-| **`round_robin`（多账号轮询）** | 维护持久化轮询游标（`rr_cursor`），在所有已启用且健康（未冷却、未触及额度上限）的账号间按顺序轮流发起每次会话，同样保留 429 自动冷却与 401 续期/容错切换能力。 |
-| **`pinned`（锁定单账号）** | 严格固定使用选定的默认账号（仅当默认账号存在且处于启用状态时），不自动切换至账号池中的其他账号（仍支持自动 OAuth 续期）。 |
+| **`failover` (default)** | Prefers the designated default account, keeping remaining healthy enabled accounts as ordered backups. On **`HTTP 429`**, places the rate-limited account into a **15-minute cooldown** and fails over seamlessly to the next healthy account. On **`HTTP 401`**, attempts auto OAuth refresh and retry before failing over. |
+| **`round_robin`** | Maintains a persistent cursor (`rr_cursor`) to cycle through all enabled, healthy (not cooled down, not limit-reached) accounts across sessions, while retaining 429 cooldown and 401 refresh/failover handling. |
+| **`pinned`** | Strictly uses the selected default account (when present and enabled) without switching to other pool accounts (auto OAuth refresh still applies). |
 
-> 当账号池中所有启用账号均处于冷却或限额状态时，调度器会自动回退到全部启用账号列表尝试连接，避免彻底阻断。
+> If every enabled account is currently cooled down or limit-reached, the scheduler falls back to the full list of enabled accounts so connectivity is never completely blocked.
 
-### 5. 本地安全与持久化设计（Local Security & Persistence）
+### 5. Local Security & Persistence
 
-- **仅限回环监听**：管理服务严格绑定 `127.0.0.1`，绝不监听 `0.0.0.0` 或对外暴露端口。
-- **防 DNS Rebinding 与跨站保护**：后端强制校验 HTTP `Host` 请求头（仅放行 `127.0.0.1[:port]` / `localhost[:port]`）与 `Origin` 请求头，任何外部站点发起的跨源或重绑定请求一律返回 `HTTP 403`；同时统一附带 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 安全响应头。
-- **前端永不回显明文 Token**：所有 Web API 响应（`PublicAccountView`）仅输出脱敏预览 `token_preview`（前 6 位 + `…` + 后 4 位）与 `has_refresh_token` 布尔状态，绝不向浏览器或日志泄漏明文 `access_token`、`refresh_token` 或 `id_token`。
-- **本地存储路径**：账号池与热生效配置默认保存在 `%APPDATA%\OpenDive\`（`accounts.json`、`settings.json`，可通过 `OPENDIVE_HOME` 环境变量自定义目录）；从面板删除账号仅移除 OpenDive 本地池记录，不会删除 `~/.codex/auth.json` 或 CPA 原始文件。
+- **Loopback-only binding**: Strictly binds to `127.0.0.1` — never listens on `0.0.0.0` or exposes external ports.
+- **DNS rebinding & CSRF protection**: Enforces strict validation on HTTP `Host` (`127.0.0.1[:port]` / `localhost[:port]` only) and `Origin` headers; cross-origin or rebound requests receive `HTTP 403`. All responses include `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `X-Frame-Options: DENY`.
+- **No plaintext tokens in browser responses**: Web API responses (`PublicAccountView`) expose only a masked `token_preview` (first 6 chars + `…` + last 4 chars) and a `has_refresh_token` boolean — plaintext `access_token`, `refresh_token`, and `id_token` values are never sent to the browser or written to logs.
+- **Local storage paths**: Pool data and settings live in `%APPDATA%\OpenDive\` (`accounts.json` and `settings.json`, overridable via `OPENDIVE_HOME`). Removing an account from the panel deletes only OpenDive's local pool entry and never modifies `~/.codex/auth.json` or original CPA files.
 
 ---
 
-## 目录结构
+## Project Structure
 
 ```text
 opendive/
 ├── Cargo.toml
 ├── LICENSE
-├── README.md
+├── README.md                  # English documentation (default)
+├── README.zh-CN.md            # Simplified Chinese documentation
 ├── scripts/
-│   └── e2e_workbench.py       # 原生 Win32 端到端闭环验证工作台
+│   └── e2e_workbench.py       # Native Win32 end-to-end verification workbench
 └── src/
-    ├── main.rs                # CLI 参数解析与 GUI / Headless / Panel-Only 入口
+    ├── main.rs                # CLI parser and GUI / Headless / Panel-Only entry points
     ├── core/
-    │   ├── accounts.rs        # CPA/Codex 多账号池、JSON 导入、OAuth 续期、实时额度检测与路由切换
-    │   ├── auth.rs            # ~/.codex/auth.json 加载与 JWT Claims 解析
-    │   ├── logx.rs            # 自动脱敏（Bearer Redaction）的 UTF-8 日志器
-    │   ├── proxy.rs           # 环境变量与 Windows WinINet 注册表代理探测
-    │   └── session.rs         # 异步会话编排（WebRTC / 音视频 / 指令执行线程 / 429 与 401 自动切换）
+    │   ├── accounts.rs        # CPA/Codex multi-account pool, JSON import, OAuth refresh, quota & routing
+    │   ├── auth.rs            # ~/.codex/auth.json loader and JWT claims parser
+    │   ├── logx.rs            # UTF-8 logger with automatic Bearer token redaction
+    │   ├── proxy.rs           # Env var and Windows WinINet registry proxy detection
+    │   ├── recorder.rs        # Full-lifecycle async Debug recorder (H.264 / WAV / JSONL)
+    │   └── session.rs         # Async session orchestrator (WebRTC / A/V / input thread / 429 & 401 failover)
     ├── net/
-    │   ├── rtc.rs             # 官方 SkydiveRTC.dll 安全封装（自动定位 Appx 包）
-    │   └── signaling.rs       # rustls HTTP/2 信令客户端与快速故障切换
+    │   ├── rtc.rs             # Safe wrapper around official SkydiveRTC.dll (auto-locates Appx package)
+    │   └── signaling.rs       # rustls HTTP/2 signaling client with fast failover
     ├── media/
-    │   ├── audio.rs           # 48 kHz 单声道 PCM16 FIFO 麦克风实时推流
-    │   └── capture.rs         # 桌面/窗口采集 + ffmpeg H.264 管道 + 零依赖 PNG 导出
+    │   ├── audio.rs           # 48 kHz mono PCM16 FIFO live microphone streamer
+    │   └── capture.rs         # Desktop/window capture + ffmpeg H.264 pipe + zero-dep PNG export
     ├── input/
-    │   ├── protocol.rs        # computer.commands 流式聚合器与 NTP 结果构造
-    │   ├── keymap.rs          # Windows 虚拟键映射与 SendInput / 子窗口命中
-    │   └── executor.rs        # 完整桌面键鼠/滚动/文本/注释执行引擎
+    │   ├── protocol.rs        # Streaming computer.commands aggregator and NTP result builder
+    │   ├── keymap.rs          # Windows virtual-key mapping and SendInput / child-window hit testing
+    │   └── executor.rs        # Full desktop mouse/keyboard/scroll/text/annotation execution engine
     ├── platform/
-    │   └── win32.rs           # 零冗余 Win32 FFI 声明
+    │   └── win32.rs           # Minimal Win32 FFI bindings
     ├── ui/
-    │   ├── mod.rs             # 置顶浮窗生命周期、拖拽、IME 子类化、面板入口与事件循环
-    │   └── render.rs          # 纯 Rust 2D SDF 光栅化与 GDI 亮度蒙版文字渲染
+    │   ├── mod.rs             # Floating pill lifecycle, dragging, IME subclassing, panel trigger & event loop
+    │   └── render.rs          # Pure Rust 2D SDF rasterizer and GDI luminance-mask text renderer
     └── web/
-        ├── mod.rs             # 零依赖 127.0.0.1 HTTP/1.1 管理后端（Host/Origin 防重绑定校验）
-        └── panel.html         # 内嵌单页 Web 管理面板（亮暗自适应、CPA 导入、额度进度条）
+        ├── mod.rs             # Zero-dependency 127.0.0.1 HTTP/1.1 panel server (Host/Origin checks)
+        └── panel.html         # Embedded SPA Web management panel (light/dark, CPA import, quota bars)
 ```
 
 ---
 
-## 平台支持与运行环境（Platform Support & Requirements）
+## Platform Support & Requirements
 
-### 平台支持（Platform Support）
+### Platform Support
 
-- **当前支持**：**仅支持 Windows（Windows 10 / 11 x64）**。
-- **暂不支持**：**macOS 与 Linux 客户端尚未支持**。当前桌面采集、音频输入、键鼠注入、透明置顶浮窗均直接调用 Win32 API，且 WebRTC 运行时依赖 Windows 平台的 `SkydiveRTC.dll`；核心 Rust 业务逻辑与 Skydive 协议层已按模块清晰解耦，保留了未来接入跨平台媒体/输入后端的扩展空间。
+- **Supported**: **Windows 10 / 11 (x64) only**.
+- **Not yet supported**: **macOS and Linux clients**. Desktop capture, audio input, input injection, and transparent always-on-top rendering call Win32 APIs directly, and the WebRTC runtime relies on Windows `SkydiveRTC.dll`. The core Rust logic and Skydive protocol layer remain cleanly decoupled for future cross-platform media/input backends.
 
-### 运行环境要求（Requirements）
+### Requirements
 
-1. **操作系统**：Windows 10 / 11（64 位 x64）。
-2. **账号凭证（二选一或组合使用）**：
-   - 本地已登录 Codex CLI 或 Codex 桌面版，存在 `%USERPROFILE%\.codex\auth.json`（或通过 `CODEX_HOME` 环境变量指定目录）；
-   - 或直接启动 OpenDive 本地 Web 管理面板导入 **CLIProxyAPI（CPA）** `codex-*.json` / Codex `auth.json` 账号凭证。
-3. **WebRTC 运行时**：已安装 OpenAI Codex 桌面版（程序会自动通过 `Get-AppxPackage OpenAI.Codex` 定位 `SkydiveRTC.dll`，也可手动设置 `SKYDIVE_RTC_DIR` 或将相关 DLL 放在可执行文件同目录）。
-4. **FFmpeg**：系统 `PATH` 中包含 `ffmpeg.exe`，或将其放在可执行文件同目录，或通过 `FFMPEG_PATH` 环境变量指定路径。
+1. **OS**: Windows 10 / 11 (64-bit x64).
+2. **Account Credentials** (either or both):
+   - Logged into Codex CLI or Codex Desktop locally with `%USERPROFILE%\.codex\auth.json` (or custom path via `CODEX_HOME`);
+   - Or import **CLIProxyAPI (CPA)** `codex-*.json` / Codex `auth.json` credentials directly in the built-in Web management panel.
+3. **WebRTC Runtime**: OpenAI Codex Desktop installed (OpenDive auto-locates `SkydiveRTC.dll` via `Get-AppxPackage OpenAI.Codex`, or you can set `SKYDIVE_RTC_DIR` / place the DLLs next to `opendive.exe`).
+4. **FFmpeg**: `ffmpeg.exe` available on `PATH`, placed next to `opendive.exe`, or specified via `FFMPEG_PATH`.
 
 ---
 
-## 编译与测试
+## Build & Test
 
-已在 Rust `stable-x86_64-pc-windows-gnu`（MinGW-w64）工具链下完成验证（同样支持 MSVC 工具链）：
+Verified with the Rust `stable-x86_64-pc-windows-gnu` (MinGW-w64) toolchain (MSVC is also supported):
 
 ```powershell
-# 代码格式与静态检查（零警告）
+# Formatting and static checks (zero warnings)
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 
-# 运行单元测试
+# Run unit tests
 cargo test
 
-# 编译优化后的单文件发布版（约 4 MB）
+# Build optimized single-file release binary (~4 MB)
 cargo build --release
 ```
 
-编译产物位于 `target\release\opendive.exe`。
+The release executable is written to `target\release\opendive.exe`.
 
 ---
 
-## 使用说明
+## Usage
 
-### 1. 浮窗交互模式（默认）
+### 1. Floating Pill Mode (Default)
 
-直接双击运行 `target\release\opendive.exe`：
+Double-click `target\release\opendive.exe`:
 
-| 操作 | 功能 |
+| Action | Description |
 | --- | --- |
-| 输入任务后按 **Enter** 或点击深色圆形按钮 | 启动实时屏幕 + 语音会话 |
-| 会话运行中继续输入文字并按 **Enter** | 发送实时纠偏指令（`input.text.append`） |
-| 点击麦克风按钮 | 随时切换开麦 / 静音（实时音量脉冲反馈） |
-| 点击滑块图标或右键浮窗 | 在浏览器打开内置本地 Web 管理面板（默认 `http://127.0.0.1:17891`） |
-| 按 **Esc** | 清空输入框；输入框为空时停止当前会话 |
-| 拖动胶囊空白区域 | 自由移动置顶浮窗位置 |
-| 点击 `Retry` 按钮 | 使用原任务重试连接 |
-| **双击底部状态栏** | 用记事本打开完整运行日志 `opendive.log` |
-| 点击右上角 `×` | 停止会话并退出程序 |
+| Type a task and press **Enter** (or click the dark round button) | Start a live screen + voice session |
+| Type and press **Enter** while a session is running | Send a live steering instruction (`input.text.append`) |
+| Click the microphone button | Toggle mic / mute (with real-time volume pulse) |
+| Click the sliders icon or right-click the pill | Open the built-in Web management panel (`http://127.0.0.1:17891` by default) |
+| Press **Esc** | Clear the input box; stop the active session if empty |
+| Drag any blank area of the pill | Reposition the always-on-top floating pill |
+| Click `Retry` | Reconnect with the same task prompt |
+| **Double-click the bottom status bar** | Open the full diagnostic log `opendive.log` in Notepad |
+| Click `×` in the top-right corner | Stop the session and exit |
 
-### 2. 独立管理面板与无头命令行模式（Panel-Only & Headless CLI）
+### 2. Panel-Only & Headless CLI Mode
 
 ```powershell
-# 仅启动本地 Web 管理面板并在浏览器打开（不启动浮窗）
+# Run only the local Web management panel and open it in the browser
 .\target\release\opendive.exe --panel-only --panel --panel-port 17891
 
-# 无头自动化执行任务
-.\target\release\opendive.exe --headless --prompt "打开记事本并输入 Hello" --timeout 30
+# Run a headless automated task
+.\target\release\opendive.exe --headless --prompt "Open Notepad and type Hello" --timeout 30
 ```
 
-常用参数：
+Common flags:
 
 ```text
---panel                    启动时自动在浏览器打开内置 Web 管理面板
---panel-only               仅运行本地 Web 管理面板（不启动浮窗）
---panel-port <PORT>        指定管理面板本机端口（默认: 17891）
---headless                 无浮窗模式运行并在结束时输出 JSON 统计摘要
---prompt <TEXT>            初始任务指令
---model <MODEL>            覆盖模型名称（默认读取面板配置: sd-fast）
---reasoning <LEVEL>        推理强度 low | medium | high（默认: low）
---fps <N>                  推流帧率 1..30（默认: 8）
---window-title <TITLE>     绑定指定 Win32 窗口（PrintWindow 模式）
---proof-file <PATH>        监测到 JSON 中 verified=true 时自动收尾
---save-frame <PATH.png>    保存结束时的最后一帧截图
---timeout <SECS>           无头模式或 panel-only 模式最大运行时长（秒）
---no-mic                   禁用麦克风采集
---debug                    开启 Debug 全生命周期录制（保存 H.264 推流视频、48 kHz WAV 音频与完整 JSONL 交互）
---debug-dir <DIR>          自定义 Debug 录制保存目录（自动开启 --debug）
---log <PATH>               自定义日志文件路径
--h, --help                 显示命令行帮助信息
+--panel                    Automatically open the built-in Web panel in the browser on startup
+--panel-only               Run only the local Web management panel (no floating pill)
+--panel-port <PORT>        Local port for the Web panel (default: 17891)
+--headless                 Run without the floating pill and print a JSON summary on exit
+--prompt <TEXT>            Initial task prompt
+--model <MODEL>            Override model name (default from panel config: sd-fast)
+--reasoning <LEVEL>        Reasoning effort: low | medium | high (default: low)
+--fps <N>                  Video streaming FPS 1..30 (default: 8)
+--window-title <TITLE>     Bind to a specific Win32 window (PrintWindow capture mode)
+--proof-file <PATH>        Auto-stop once this JSON file reports verified=true
+--save-frame <PATH.png>    Save the final captured frame on exit
+--timeout <SECS>           Maximum runtime in seconds for headless or panel-only mode
+--no-mic                   Disable microphone capture
+--debug                    Enable full-lifecycle Debug recording (H.264, 48 kHz WAV & JSONL trace)
+--debug-dir <DIR>          Custom output directory for Debug recordings (implies --debug)
+--log <PATH>               Custom log file path
+-h, --help                 Print CLI help
 ```
 
-### 3. Debug 全生命周期录制模式（Debug Recording Mode）
+### 3. Debug Recording Mode
 
-支持通过命令行参数 `--debug` / `--debug-dir <DIR>`，或在内置 Web 管理面板「会话与网络参数」中勾选 **开启 Debug 全生命周期录制** 启用。录制完全在独立后台线程异步落盘，零阻塞实时推流与键鼠执行，单次会话自动生成独立目录 `session_<YYYYMMDD_HHMMSS>_<id>/`：
+Enable full-lifecycle recording via `--debug` / `--debug-dir <DIR>`, or by toggling **Debug Recording** under **Session & Network Settings** in the Web panel. Recording writes asynchronously on a dedicated background thread with zero blocking on live streaming or input execution, creating a per-session directory `session_<YYYYMMDD_HHMMSS>_<id>/`:
 
-| 文件 | 说明 |
+| File | Description |
 | --- | --- |
-| `manifest.json` | 会话元数据（模型、FPS、视频帧与物理屏几何尺寸、起止时间戳、媒体统计与结束摘要，**绝不包含 Token 凭证**） |
-| `events.jsonl` | 按单调毫秒 `t_ms`、NTP 时间戳与 `video_frame_idx` 对齐的完整事件流（信令摘要、全量原始 `rtc.recv`/`rtc.send` JSON、每条 `cmd.exec` 前后光标与结果、`audio.sync`、定期 RTT 统计） |
-| `video.h264` | 实际推送至 WebRTC 的原始 Annex-B H.264 码流（零重复编码，体积小且与远端所见完全一致） |
-| `video_frames.jsonl` | 逐帧精确时间戳与字节偏移索引（`frame_idx`、`t_ms`、`ntp_ms`、`byte_offset`、`is_idr`、`pli_replay`） |
-| `audio.wav` | 与会话时间轴严格对齐的标准 48 kHz 单声道 16-bit PCM WAV 录音（静音时段自动填零，可直接播放或供音频模型加载） |
+| `manifest.json` | Session metadata (model, FPS, video/screen geometry, timestamps, media stats, exit summary — **never contains tokens**) |
+| `events.jsonl` | Timeline aligned by monotonic `t_ms`, NTP timestamps, and `video_frame_idx` (signaling summaries, raw `rtc.recv`/`rtc.send` JSON, cursor & results before/after every `cmd.exec`, `audio.sync`, periodic RTT stats) |
+| `video.h264` | Exact Annex-B H.264 bitstream pushed to WebRTC (zero re-encoding, compact, identical to what the remote model sees) |
+| `video_frames.jsonl` | Per-frame timestamp and byte-offset index (`frame_idx`, `t_ms`, `ntp_ms`, `byte_offset`, `is_idr`, `pli_replay`) |
+| `audio.wav` | Standard 48 kHz mono 16-bit PCM WAV strictly aligned to the session timeline (zero-padded during silence, playable or ready for audio models) |
 
 ```powershell
-# 命令行开启 Debug 录制
+# Enable Debug recording from the CLI
 .\target\release\opendive.exe --debug --debug-dir D:\opendive_recordings
 
-# 使用 FFmpeg 将录制结果无损封装为可直接播放的 MP4（含音轨）
+# Losslessly mux the recording into a playable MP4 with audio using FFmpeg
 ffmpeg -r 8 -i video.h264 -i audio.wav -c:v copy -c:a aac -shortest session.mp4
 ```
 
-### 4. 端到端闭环测试工作台
+### 4. End-to-End Verification Workbench
 
-仓库自带原生 Win32 交互式验证工作台 [scripts/e2e_workbench.py](scripts/e2e_workbench.py)，可自动验证「点击生成随机码 → 识别屏幕动态文本 → 逐字符键入 → 点击提交校验」完整闭环：
+The repository includes a native Win32 interactive workbench at [scripts/e2e_workbench.py](scripts/e2e_workbench.py) to verify the full closed loop (*click generate → read dynamic text → type character by character → click submit & verify*):
 
 ```powershell
-# 终端 1：启动验证工作台
+# Terminal 1: start the verification workbench
 python scripts\e2e_workbench.py
 
-# 终端 2：运行 OpenDive 自动完成校验
+# Terminal 2: run OpenDive to complete verification automatically
 .\target\release\opendive.exe --headless --no-mic `
   --window-title "Skydive E2E Verification Workbench" `
   --proof-file scripts\skydive_e2e_proof.json `
@@ -262,22 +266,22 @@ python scripts\e2e_workbench.py
 
 ---
 
-## 常见问题排查
+## Troubleshooting
 
-- **提示找不到 `SkydiveRTC.dll`**：请确认已安装 OpenAI Codex 桌面版，或设置环境变量 `SKYDIVE_RTC_DIR` 指向包含 `SkydiveRTC.dll` 的目录。
-- **提示找不到 `ffmpeg.exe`**：安装 FFmpeg（如 `winget install Gyan.FFmpeg`）并确保其在 `PATH` 中，或设置 `FFMPEG_PATH`。
-- **提示认证失败（HTTP 401）或限流（HTTP 429）**：可在本地 Web 管理面板中点击对应账号的**刷新 Token**、开启自动续期，或导入多个 Codex / CPA 账号并启用 `failover` / `round_robin` 自动切换；若账号缺少有效 `refresh_token`，请重新登录 Codex 客户端或重新导出 CPA 凭证。
-- **查看详细网络与指令日志**：直接双击浮窗底部状态栏、在管理面板底部展开「本地脱敏诊断日志」，或查看可执行文件同目录的 `opendive.log`（所有 `Bearer` 令牌已自动脱敏）。
-
----
-
-## 社区致谢
-
-本项目在网络排障思路、客户端协议分析与分享实践上获得了 **[Linux DO 社区](https://linux.do/)** 的启发与支持。诚挚认可并推荐真诚、友善、团结、专业的技术交流社区 —— **[Linux DO](https://linux.do/)**。
+- **`SkydiveRTC.dll` not found**: Make sure OpenAI Codex Desktop is installed, or set `SKYDIVE_RTC_DIR` to the directory containing `SkydiveRTC.dll`.
+- **`ffmpeg.exe` not found**: Install FFmpeg (e.g., `winget install Gyan.FFmpeg`) and ensure it is on `PATH`, or set `FFMPEG_PATH`.
+- **Authentication error (`HTTP 401`) or rate limit (`HTTP 429`)**: Open the local Web panel to click **Refresh Token**, enable auto-refresh, or import multiple Codex / CPA accounts with `failover` / `round_robin` enabled. If an account lacks a valid `refresh_token`, sign in again via Codex or re-export its CPA credentials.
+- **Inspect detailed network and command logs**: Double-click the bottom status bar of the floating pill, expand the redacted diagnostic log section at the bottom of the Web panel, or open `opendive.log` next to `opendive.exe` (all `Bearer` tokens are redacted automatically).
 
 ---
 
-## 免责声明与许可
+## Acknowledgements
 
-- 本项目为社区独立开发的第三方实验性客户端，与 OpenAI 无任何官方关联；请仅在本人合法授权的账号与设备上使用，并遵守 OpenAI 服务条款。
-- 本项目基于 [MIT License](LICENSE) 开源。
+Inspired and supported by discussions on network troubleshooting, protocol analysis, and engineering sharing in the **[Linux DO community](https://linux.do/)**.
+
+---
+
+## Disclaimer & License
+
+- OpenDive is an independent, community-developed experimental third-party client and is not affiliated with OpenAI. Use it only with accounts and devices you are authorized to access, and comply with OpenAI's Terms of Service.
+- Released under the [MIT License](LICENSE).
