@@ -157,7 +157,7 @@ impl Capturer {
             let ok=if let Some(h)=self.target_hwnd{
                 win32::PrintWindow(h,self.hdc_src_mem,win32::PW_RENDERFULLCONTENT)!=0||win32::PrintWindow(h,self.hdc_src_mem,0)!=0
             }else{
-                win32::BitBlt(self.hdc_src_mem,0,0,self.src_w,self.src_h,self.hdc_target,self.src_origin_x,self.src_origin_y,win32::SRCCOPY|win32::CAPTUREBLT)!=0
+                win32::BitBlt(self.hdc_src_mem,0,0,self.src_w,self.src_h,self.hdc_target,self.src_origin_x,self.src_origin_y,win32::SRCCOPY)!=0
             };
             if !ok{return Err("native source capture".into())}
             let ok=if self.src_w!=self.dst_w||self.src_h!=self.dst_h{
@@ -228,7 +228,7 @@ impl Capturer {
                     self.src_origin_y,
                     self.src_w,
                     self.src_h,
-                    win32::SRCCOPY | win32::CAPTUREBLT,
+                    win32::SRCCOPY,
                 )==0{return Err("desktop capture failed".into());}
                 (self.hdc_dst_mem, self.hbmp_dst, self.old_dst)
             } else {
@@ -241,7 +241,7 @@ impl Capturer {
                     self.hdc_target,
                     self.src_origin_x,
                     self.src_origin_y,
-                    win32::SRCCOPY | win32::CAPTUREBLT,
+                    win32::SRCCOPY,
                 )==0{return Err("desktop capture failed".into());}
                 (self.hdc_dst_mem, self.hbmp_dst, self.old_dst)
             };

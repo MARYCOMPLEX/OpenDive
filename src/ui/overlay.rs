@@ -344,27 +344,14 @@ impl OverlayController {
         match ctype {
             "ink" => {
                 let tool = cmd.get("tool").and_then(|v| v.as_str()).unwrap_or("pen");
-                let gesture = cmd.get("gesture").and_then(|v| v.as_str()).unwrap_or("");
                 if tool == "eraser" || tool == "erase" {
                     self.clear_annotations();
                     return Some(String::new());
                 }
                 if tool == "bg" {
-                    if gesture == "off" {
-                        if let Ok(mut s) = self.scene.lock() {
-                            s.bg_tint = None;
-                            s.revision = s.revision.wrapping_add(1);
-                        }
-                    } else {
-                        let col = parse_skydive_color(
-                            cmd.get("color").and_then(|v| v.as_str()),
-                            (12, 16, 24, 0.34),
-                        );
-                        if let Ok(mut s) = self.scene.lock() {
-                            s.bg_tint = Some((col.0, col.1, col.2, col.3.min(0.45)));
-                            s.revision = s.revision.wrapping_add(1);
-                        }
-                    }
+                    // Official model wraps `text1` captions in `bg on` / `bg off` toggles;
+                    // `Label` already draws its own frosted pill backdrop, so skipping the
+                    // full-screen veil avoids flashing the entire monitor on every annotation.
                     return None;
                 }
                 if tool == "text1" {

@@ -63,9 +63,9 @@ pub fn build_route_plan(proxy_override: Option<&str>) -> Vec<RoutePlan> {
         );
         if live {
             return vec![
-                ("direct-v4", None, 3.5, 9, false),
-                (px.source, Some(px.url.clone()), 4.0, 12, false),
-                ("proxy-h1-fallback", Some(px.url.clone()), 5.0, 15, true),
+                ("direct-v4", None, 4.0, 12, false),
+                (px.source, Some(px.url.clone()), 10.0, 20, false),
+                ("proxy-h1-fallback", Some(px.url.clone()), 12.0, 25, true),
             ];
         }
         return vec![
@@ -167,8 +167,8 @@ pub fn build_bootstrap_payload(
                 "platform": "windows",
                 "inspect": true,
                 "reasoning_effort": reasoning,
-                "command_extensions": ["confirm", "annotations.clear"],
-                "previews": ["label_text", "ink"],
+                "command_extensions": ["confirm"],
+                "previews": ["label_text"],
                 "keyboard": {
                     "keys": [
                         "alt", "backspace", "ctrl", "delete", "down", "end",
@@ -176,12 +176,7 @@ pub fn build_bootstrap_payload(
                         "right", "shift", "space", "tab", "up", "win"
                     ]
                 },
-                "drawing": {
-                    "supported": [
-                        "canvas", "ink", "box", "fill", "rect", "line",
-                        "platter", "circle", "arc", "polyline", "label"
-                    ]
-                },
+                "drawing": { "supported": ["canvas", "ink"] },
                 "timing": {
                     "sleep_mode": "elapsed_credit",
                     "client_monotonic": true,
