@@ -520,8 +520,8 @@ impl CommandExecutor {
             }
             self.has_pending_action_baseline = true;
         }
-        let _pill_guard =
-            PillPassthroughGuard::enter(needs_passthrough && !self.dry_run && self.target_hwnd.is_none());
+        let do_pass = needs_passthrough && !self.dry_run && self.target_hwnd.is_none();
+        let _pill_guard = PillPassthroughGuard::enter(do_pass);
 
         match ctype {
             "move" => {
@@ -531,6 +531,9 @@ impl CommandExecutor {
                 match self.do_move_with_speed(nx,ny,speed){Ok(())=>ExecOutcome::ok(format!("move({},{})",self.cur_x,self.cur_y)),Err(e)=>self.pointer_failure(e,Some((nx,ny)))}
             }
             "click" | "double_click" | "right_click" | "middle_click" => {
+                if !self.dry_run && self.target_hwnd.is_none() && cmd.get("x").is_none() && cmd.get("y").is_none() {
+                    self.sync_actual_frame();
+                }
                 let pt=match self.checked_xy(cmd){Ok(p)=>p,Err(e)=>return self.pointer_failure(e,None)};
                 let pin=match self.commit_pin(pt){Ok(p)=>p,Err(e)=>return self.pointer_failure(e,Some(pt))};
                 if let Err(e)=self.verify_point_visual(&pin){return self.pointer_failure(e,Some(pt))}
@@ -1334,18 +1337,59 @@ impl CommandExecutor {
             if unsafe{win32::PostMessageW(h,win32::WM_MOUSEMOVE,0,lp)}==0{return Err(PointerFault::Failed("pointer_input_rejected"))}
             self.mark_delivery();self.cur_x=fx;self.cur_y=fy;return Ok(())
         }
-        let(sx,sy)=pin.screen;
-        let ok=unsafe{
-            if win32::SetCursorPos(sx,sy)==0{false}else{
-                let vx=win32::GetSystemMetrics(win32::SM_XVIRTUALSCREEN);let vy=win32::GetSystemMetrics(win32::SM_YVIRTUALSCREEN);
-                let vw=win32::GetSystemMetrics(win32::SM_CXVIRTUALSCREEN);let vh=win32::GetSystemMetrics(win32::SM_CYVIRTUALSCREEN);
-                if vw<=1||vh<=1{false}else {
-                    let ax=(((sx-vx) as i64*65535)/(vw-1) as i64).clamp(0,65535) as i32;let ay=(((sy-vy) as i64*65535)/(vh-1) as i64).clamp(0,65535) as i32;
-                    send_inputs(&[win32::INPUT{r#type:win32::INPUT_MOUSE,u:win32::INPUT_UNION{mi:win32::MOUSEINPUT{dx:ax,dy:ay,mouseData:0,dwFlags:win32::MOUSEEVENTF_MOVE|win32::MOUSEEVENTF_ABSOLUTE|win32::MOUSEEVENTF_VIRTUALDESK,time:0,dwExtraInfo:0}}}])
+        let (sx, sy) = pin.screen;
+        let mut reject_stage = "";
+        let mut reject_err = 0i32;
+        let ok = unsafe {
+            if win32::SetCursorPos(sx, sy) == 0 {
+                reject_stage = "SetCursorPos";
+                reject_err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+                false
+            } else {
+                let vx = win32::GetSystemMetrics(win32::SM_XVIRTUALSCREEN);
+                let vy = win32::GetSystemMetrics(win32::SM_YVIRTUALSCREEN);
+                let vw = win32::GetSystemMetrics(win32::SM_CXVIRTUALSCREEN);
+                let vh = win32::GetSystemMetrics(win32::SM_CYVIRTUALSCREEN);
+                if vw <= 1 || vh <= 1 {
+                    reject_stage = "VirtualScreen";
+                    false
+                } else {
+                    let ax = (((sx - vx) as i64 * 65535) / (vw - 1) as i64).clamp(0, 65535) as i32;
+                    let ay = (((sy - vy) as i64 * 65535) / (vh - 1) as i64).clamp(0, 65535) as i32;
+                    let ok_si = send_inputs(&[win32::INPUT {
+                        r#type: win32::INPUT_MOUSE,
+                        u: win32::INPUT_UNION {
+                            mi: win32::MOUSEINPUT {
+                                dx: ax,
+                                dy: ay,
+                                mouseData: 0,
+                                dwFlags: win32::MOUSEEVENTF_MOVE
+                                    | win32::MOUSEEVENTF_ABSOLUTE
+                                    | win32::MOUSEEVENTF_VIRTUALDESK,
+                                time: 0,
+                                dwExtraInfo: 0,
+                            },
+                        },
+                    }]);
+                    if !ok_si {
+                        reject_stage = "SendInput";
+                        reject_err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+                    }
+                    ok_si
                 }
             }
         };
-        if !ok{self.sync_actual_frame();return Err(PointerFault::Failed("pointer_input_rejected"))}
+        if !ok {
+            logx::warn(
+                "CMD",
+                &format!(
+                    "pointer_input_rejected stage={} win32_err={} target_screen=({},{})",
+                    reject_stage, reject_err, sx, sy
+                ),
+            );
+            self.sync_actual_frame();
+            return Err(PointerFault::Failed("pointer_input_rejected"));
+        }
         self.cur_x=fx;self.cur_y=fy;
         if !self.actual_point_ok(&pin){self.sync_actual_frame();return Err(PointerFault::Failed("pointer_not_reached"))}
         self.mark_delivery();self.last_injected_screen_pos=Some((sx,sy,std::time::Instant::now()));Ok(())

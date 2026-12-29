@@ -1115,7 +1115,7 @@ pub async fn run_session(
                     results.push(CommandResult {
                         turn_epoch:rc.turn_epoch,command_id:rc.command_id,status:"skipped",timestamp:None,
                         code:Some(if release_uncertain{"commit_uncertain"}else{"cancelled_before_commit"}),
-                        output:Some(json!({"not_executed":true})),
+                        output:if is_custom_webrtc{Some(json!({"not_executed":true}))}else{None},
                     });
                     continue;
                 }
@@ -1124,22 +1124,32 @@ pub async fn run_session(
                 let terminal_kind=raw_kind.trim_start_matches("computer.");
                 let is_finish=matches!(terminal_kind,"stop"|"hangup"|"task.finish"|"done");
                 let exact_terminal=terminal_protocol&&raw_kind=="computer.task.finish";
-                let mut outcome=if is_finish&&executor.frame_authority.is_some()&&!exact_terminal{
-                    ExecOutcome::failed("Exact-frame task completion requires negotiated terminal protocol".into(),"terminal_capability_unavailable")
-                }else if exact_terminal{
-                    let exact_ref=rc.observation_ref.as_ref().filter(|r|
-                        r["capture_ntp_ms"].as_i64()==rc.input_video_capture_ntp_ms&&rc.input_video_capture_ntp_ms.is_some());
-                    if !batch_single||turn==0{
-                        ExecOutcome::failed("Terminal command must be a singleton current-turn receipt".into(),"terminal_batch_invalid")
-                    }else if !exact_ref.is_some_and(|r|executor.frame_authority.as_ref().is_some_and(|a|a.terminal_ref_valid(r))){
-                        ExecOutcome::failed("Terminal reference or current scope unverified".into(),"terminal_ref_unavailable")
-                    }else if executor.check_human_mouse_takeover().is_some(){
-                        ExecOutcome{status:"interrupted",summary:"terminal superseded by user takeover".into(),finish:false,ui_note:None,code:Some("user_takeover"),output:Some(json!({"not_executed":true}))}
+                let exec_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    if is_finish&&executor.frame_authority.is_some()&&!exact_terminal{
+                        ExecOutcome::failed("Exact-frame task completion requires negotiated terminal protocol".into(),"terminal_capability_unavailable")
+                    }else if exact_terminal{
+                        let exact_ref=rc.observation_ref.as_ref().filter(|r|
+                            r["capture_ntp_ms"].as_i64()==rc.input_video_capture_ntp_ms&&rc.input_video_capture_ntp_ms.is_some());
+                        if !batch_single||turn==0{
+                            ExecOutcome::failed("Terminal command must be a singleton current-turn receipt".into(),"terminal_batch_invalid")
+                        }else if !exact_ref.is_some_and(|r|executor.frame_authority.as_ref().is_some_and(|a|a.terminal_ref_valid(r))){
+                            ExecOutcome::failed("Terminal reference or current scope unverified".into(),"terminal_ref_unavailable")
+                        }else if executor.check_human_mouse_takeover().is_some(){
+                            ExecOutcome{status:"interrupted",summary:"terminal superseded by user takeover".into(),finish:false,ui_note:None,code:Some("user_takeover"),output:Some(json!({"not_executed":true}))}
+                        }else{
+                            executor.execute_bound(&rc.command,exact_ref)
+                        }
                     }else{
-                        executor.execute_bound(&rc.command,exact_ref)
+                        executor.execute_bound(&rc.command,rc.observation_ref.as_ref())
                     }
-                }else{
-                    executor.execute_bound(&rc.command,rc.observation_ref.as_ref())
+                }));
+                let mut outcome = match exec_res {
+                    Ok(o) => o,
+                    Err(p) => {
+                        let msg = p.downcast_ref::<&str>().copied().or_else(|| p.downcast_ref::<String>().map(|s| s.as_str())).unwrap_or("unknown panic");
+                        logx::error("CMD", &format!("exec_thread PANIC in batch={} type={}: {}", rc.batch_seq, raw_kind, msg));
+                        ExecOutcome::failed(format!("internal panic: {}", msg), "execution_failed")
+                    }
                 };
                 if outcome.status=="succeeded"&&executor.is_interrupted(){
                     // A raced commit may have had an effect; never attest finish or repeat the old action.
@@ -1254,19 +1264,48 @@ pub async fn run_session(
                     if let Some(e)=rc.turn_epoch{ev["turn_epoch"]=json!(e);}
                     let takeover_ev=ev.to_string();
                     let _ = rtc_w.send_json(&takeover_ev);
-                } else if outcome.status == "failed" && outcome.code!=Some("window_visual_required") {
+                } else if is_custom_webrtc && outcome.status == "failed" && outcome.code!=Some("window_visual_required") {
                     let nack=build_input_nack_for_turn(&rc.command_id,outcome.code.unwrap_or("execution_failed"),&outcome.summary,rc.turn_epoch);
                     let _ = rtc_w.send_json(&nack);
                 }
                 let failed_or_interrupted =
                     outcome.status == "failed" || outcome.status == "interrupted";
                 if !rc.command_id.starts_with("spec_") {
+                    let wire_output = if !is_custom_webrtc {
+                        if terminal_kind == "inspect" {
+                            None
+                        } else {
+                            outcome.output.and_then(|mut o| {
+                                if let Some(m) = o.as_object_mut() {
+                                    for k in [
+                                        "commit_state",
+                                        "actual_frame",
+                                        "commit_uncertain",
+                                        "motion_outcome",
+                                        "not_executed",
+                                        "reason",
+                                        "requested_frame",
+                                        "simulated",
+                                        "uncertain_effect",
+                                    ] {
+                                        m.remove(k);
+                                    }
+                                    if m.is_empty() {
+                                        return None;
+                                    }
+                                }
+                                Some(o)
+                            })
+                        }
+                    } else {
+                        outcome.output
+                    };
                     results.push(CommandResult {
                         turn_epoch:rc.turn_epoch,command_id:rc.command_id,
                         status: outcome.status,
                         timestamp: ts,
                         code: outcome.code,
-                        output: outcome.output,
+                        output: wire_output,
                     });
                 }
                 if failed_or_interrupted {
@@ -1284,7 +1323,7 @@ pub async fn run_session(
                     // A real superseding turn before delivery cannot send old success.
                     if executor.is_interrupted(){
                         if let Some(r)=results.iter_mut().find(|r|r.command_id==k.id&&r.turn_epoch==Some(k.epoch)){
-                            r.status="interrupted";r.timestamp=None;r.code=Some("cancelled_before_commit");r.output=Some(json!({"not_executed":true}));
+                            r.status="interrupted";r.timestamp=None;r.code=Some("cancelled_before_commit");r.output=if is_custom_webrtc{Some(json!({"not_executed":true}))}else{None};
                         }
                     }
                 }
